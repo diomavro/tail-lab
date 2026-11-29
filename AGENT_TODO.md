@@ -2913,7 +2913,12 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       is defined in both `metric_screen.py` and `walk_forward.py`.
       `regime_verdict.py:93` computes `payoff - net - cost` itself, a third
       copy of `metric_screen._roi`. Put both in `put_roll` next to
-      `PREMIUM_FLOOR_FRAC`. The noise test's seed was moved from 12 to 9: a
+      `PREMIUM_FLOOR_FRAC`. **ROI half done (weekly cleanup, 2026-11-29):**
+      the three copies are now `regime_verdict.roi_on_premium`/`_premium`
+      (placed there, not `put_roll`, because both callers already import
+      `regime_verdict`). The commission constant is still in both modules:
+      each is a separately argued choice in its own module docstring, and
+      `walk_forward`'s is a mutation-test target. The noise test's seed was moved from 12 to 9: a
       property checked over N seeds (BH never declares more winners than the
       raw hurdle) would last longer. The docstring's floored-roll counts are
       a one-day measurement that nothing reproduces.

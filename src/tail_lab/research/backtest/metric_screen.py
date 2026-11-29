@@ -99,7 +99,11 @@ from tail_lab.research.backtest.ranking import (
     snapshot_ids_for,
     trailing_fragility,
 )
-from tail_lab.research.backtest.regime_verdict import RegimeSlice, regime_breakdown
+from tail_lab.research.backtest.regime_verdict import (
+    RegimeSlice,
+    regime_breakdown,
+    roi_on_premium,
+)
 from tail_lab.research.backtest.strike_rule import ByDelta, ByMoneyness, StrikeRule
 from tail_lab.research.dividends import dividend_lookup
 from tail_lab.research.regimes.timeline import compute_regime_timeline, load_vix_close
@@ -219,17 +223,11 @@ class _Scored:
     n_floored: int
 
 
-def _roi(cycles: list[PutRollCycle]) -> float:
-    """Net ROI on premium over ``cycles``, net of brokerage: payoff - net -
-    cost is each roll's premium budget, so this is sum(net) / sum(budget)."""
-    total_premium = sum(c.payoff - c.net - c.cost for c in cycles)
-    return sum(c.net for c in cycles) / total_premium if total_premium > 0 else 0.0
-
-
 def _unfloored(symbol: str, metrics: dict[str, float | None], result: PutBacktestResult) -> _Scored:
     """Keep only the rolls priced by the model, not at the premium floor."""
     kept = [c for c in result.cycles if not c.premium_floored]
-    return _Scored(symbol, metrics, None, kept, _roi(kept), len(result.cycles) - len(kept))
+    n_floored = len(result.cycles) - len(kept)
+    return _Scored(symbol, metrics, None, kept, roi_on_premium(kept), n_floored)
 
 
 def _spearman(
@@ -293,9 +291,7 @@ def _run_screen(
 
     slices, verdict = regime_breakdown(pooled, timeline)
 
-    # payoff - net - cost == budget (net is net of brokerage); ROI is on that
-    # premium budget and net of brokerage (== sum(net)/budget).
-    roi = _roi(pooled)
+    roi = roi_on_premium(pooled)
     hit_rate = sum(1 for c in pooled if c.net > 0.0) / len(pooled) if pooled else 0.0
 
     # Combined bleed: accumulate realized net at each expiry DATE (summing any
