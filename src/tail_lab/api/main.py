@@ -89,11 +89,15 @@ app.include_router(deribit_router)
 app.include_router(vol_surface_router)
 
 
-def cache_control_for(path: str, status: int) -> str | None:
+def cache_control_for(path: str, status: int, content_type: str) -> str | None:
     """Vite content-hashes every file under ``/assets/``, so a 200 there never
-    changes and a browser may keep it for good; a new deploy changes the name."""
+    changes and a browser may keep it for good; a new deploy changes the name.
+    HTML must revalidate every time: a heuristically cached index.html asks
+    for chunk names the last deploy deleted."""
     if status == 200 and path.startswith("/assets/"):
         return "public, max-age=31536000, immutable"
+    if content_type.startswith("text/html"):
+        return "no-cache"
     return None
 
 
@@ -106,7 +110,9 @@ async def security_headers(
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    cache = cache_control_for(request.url.path, response.status_code)
+    cache = cache_control_for(
+        request.url.path, response.status_code, response.headers.get("content-type", "")
+    )
     if cache is not None:
         response.headers["Cache-Control"] = cache
     return response

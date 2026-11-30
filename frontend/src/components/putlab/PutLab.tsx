@@ -654,14 +654,14 @@ export function PutLab() {
               // Keyed on the tab: one chunk that failed to load must not blank the others.
               <ChunkBoundary key={tab}>
                 <Suspense fallback={<p className="pl-note">Loading…</p>}>
-            {tab === 'portfolio' && <PortfolioView universe={universe} controls={controls} />}
-            {tab === 'book' && <OverlayView narrow={narrow} />}
-            {tab === 'bakeoff' && <BakeOffView controls={controls} headline={signalHeadline} />}
-            {tab === 'regime' && <RegimeView regimes={regimes} vix={vix} accuracy={accuracy} />}
-            {tab === 'marks' && <MarksView asset={controls.asset} regimes={regimes} />}
-            {tab === 'surface' && <SurfaceView surface={surface} smile={smile} controls={controls} narrow={narrow} />}
-            {tab === 'glossary' && <GlossaryView />}
-            {tab === 'pitch' && <PitchView />}
+                  {tab === 'portfolio' && <PortfolioView universe={universe} controls={controls} />}
+                  {tab === 'book' && <OverlayView narrow={narrow} />}
+                  {tab === 'bakeoff' && <BakeOffView controls={controls} headline={signalHeadline} />}
+                  {tab === 'regime' && <RegimeView regimes={regimes} vix={vix} accuracy={accuracy} />}
+                  {tab === 'marks' && <MarksView asset={controls.asset} regimes={regimes} />}
+                  {tab === 'surface' && <SurfaceView surface={surface} smile={smile} controls={controls} narrow={narrow} />}
+                  {tab === 'glossary' && <GlossaryView />}
+                  {tab === 'pitch' && <PitchView />}
                 </Suspense>
               </ChunkBoundary>
             )}
