@@ -64,7 +64,7 @@ from tail_lab.contracts.option_chain import (
 )
 from tail_lab.ingestion.json_payload import json_list, json_object, to_float
 from tail_lab.ingestion.ohlcv import latest_market_session
-from tail_lab.ingestion.sources import retry_transient
+from tail_lab.ingestion.sources import CBOE_CDN_HEADERS, retry_transient
 from tail_lab.lake.store import LAKE_WRITE_ERRORS, LakeStore
 from tail_lab.observability import log_event
 
@@ -301,7 +301,7 @@ def fetch_chain_raw(symbol: str, *, timeout: int = _REQUEST_TIMEOUT_S) -> dict[s
     """GET one symbol's full delayed chain from Cboe. Network; never in CI.
     Raises ``ValueError`` if the body is not a JSON object."""
     url = CBOE_CHAIN_URL.format(symbol=cboe_symbol(symbol))
-    response = requests.get(url, timeout=timeout)
+    response = requests.get(url, headers=CBOE_CDN_HEADERS, timeout=timeout)
     response.raise_for_status()
     return json_object(response.json(), f"Cboe chain payload for {symbol}")
 

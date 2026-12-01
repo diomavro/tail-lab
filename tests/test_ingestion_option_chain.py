@@ -1914,3 +1914,29 @@ def test_the_real_network_is_paced_between_symbols(monkeypatch: pytest.MonkeyPat
     fetch_chains(["SPY", "QQQ", "IWM"], sleep=pauses.append)
     pause = option_chain_module.PER_SYMBOL_PAUSE_S
     assert pauses == [pause, pause]
+
+
+def test_chain_fetch_sends_a_cboe_referer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cloudflare in front of Cboe's CDN answers 403 to a request without a
+    cboe.com Referer, whatever the User-Agent; dropping the header cost every
+    sweep from 2026-11-20 to 12-01. Pinned here because only a live fetch,
+    never CI, would otherwise notice it gone."""
+    seen: dict[str, object] = {}
+
+    class _Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"data": {}}
+
+    def fake_get(url: str, *, headers: Mapping[str, str], timeout: int) -> _Response:
+        seen.update(url=url, headers=dict(headers))
+        return _Response()
+
+    monkeypatch.setattr(option_chain_module.requests, "get", fake_get)
+    option_chain_module.fetch_chain_raw("spy")
+    headers = seen["headers"]
+    assert isinstance(headers, dict)
+    assert str(headers.get("Referer", "")).startswith("https://www.cboe.com")
+    assert seen["url"] == option_chain_module.CBOE_CHAIN_URL.format(symbol="SPY")

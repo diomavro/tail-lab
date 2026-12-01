@@ -352,3 +352,26 @@ def test_an_expiry_epoch_past_the_platform_clock_is_the_named_failure() -> None:
     raw = {"optionChain": {"result": [{"expirationDates": [10**18]}]}}
     with pytest.raises(ValueError, match="expirationDates"):
         parse_yahoo_options_expiry("SPY", raw)
+
+
+def test_cboe_expiry_fetch_sends_a_cboe_referer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The listed-expiry refresh reads the same Cboe endpoint as the chain
+    sweep, so it needs the same Referer or Cloudflare answers 403."""
+    import tail_lab.ingestion.options_expiry as module
+
+    seen: dict[str, str] = {}
+
+    class _Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {}
+
+    def fake_get(url: str, *, headers: dict[str, str], timeout: float) -> _Response:
+        seen.update(headers)
+        return _Response()
+
+    monkeypatch.setattr(module.requests, "get", fake_get)
+    module._get_json(module.CBOE_CHAIN_URL_TEMPLATE.format(symbol="SPY"), 1.0)
+    assert seen.get("Referer", "").startswith("https://www.cboe.com")
