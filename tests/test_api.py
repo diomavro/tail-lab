@@ -7,9 +7,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
+from starlette.routing import Mount
 
-from tail_lab.api.main import app, get_lake_store
+from tail_lab.api.main import app, cache_control_for, get_lake_store
 from tail_lab.api.schemas import VixStretchResponse
 from tail_lab.lake.store import DeltaLakeStore
 from tail_lab.transforms.vix import STRETCH_WINDOW
@@ -51,6 +53,41 @@ def test_security_headers_present(client: TestClient) -> None:
     assert resp.headers["x-content-type-options"] == "nosniff"
     assert resp.headers["x-frame-options"] == "DENY"
     assert resp.headers["referrer-policy"] == "no-referrer"
+
+
+def test_large_responses_are_gzipped(client: TestClient) -> None:
+    resp = client.get("/openapi.json", headers={"Accept-Encoding": "gzip"})
+    assert resp.headers["content-encoding"] == "gzip"
+
+
+def test_only_hashed_assets_are_cached_for_good() -> None:
+    immutable = "public, max-age=31536000, immutable"
+    js = "text/javascript; charset=utf-8"
+    assert cache_control_for("/assets/index-D9S-PdkX.js", 200, js) == immutable
+    # index.html must revalidate, or a deploy would keep serving old chunk names.
+    assert cache_control_for("/", 200, "text/html; charset=utf-8") == "no-cache"
+    assert cache_control_for("/api/putlab/backtest", 200, "application/json") is None
+    # A miss must not be pinned in a browser for a year.
+    assert cache_control_for("/assets/gone.js", 404, "text/plain") is None
+
+
+def test_spa_responses_carry_cache_control(client: TestClient, tmp_path: Path) -> None:
+    """The wiring, not just the helper: served through the real middleware."""
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>t</title>")
+    (dist / "assets" / "index-abc123.js").write_text("export {}")
+    # Ahead of the real SPA mount, which exists once `npm run build` has run.
+    routes = app.router.routes
+    at = next((i for i, r in enumerate(routes) if getattr(r, "name", None) == "spa"), len(routes))
+    routes.insert(at, Mount("/", app=StaticFiles(directory=dist, html=True)))
+    try:
+        assert client.get("/").headers["cache-control"] == "no-cache"
+        js = client.get("/assets/index-abc123.js")
+        assert js.headers["cache-control"] == "public, max-age=31536000, immutable"
+        assert "cache-control" not in client.get("/api/health").headers
+    finally:
+        routes.pop(at)
 
 
 def test_vix_stretch_returns_metric(client: TestClient) -> None:
