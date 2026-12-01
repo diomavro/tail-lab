@@ -56,7 +56,12 @@ from tail_lab.ingestion.json_payload import (
     to_int,
     utc_from_epoch,
 )
-from tail_lab.ingestion.sources import Source, first_available, retry_transient
+from tail_lab.ingestion.sources import (
+    CBOE_CDN_HEADERS,
+    Source,
+    first_available,
+    retry_transient,
+)
 from tail_lab.lake.store import LakeStore
 from tail_lab.observability import log_event
 
@@ -108,7 +113,7 @@ _FETCH_BACKOFF_S = 3.0
 
 
 def _get_json(url: str, timeout: float) -> object:
-    resp = requests.get(url, headers={"User-Agent": _USER_AGENT}, timeout=timeout)
+    resp = requests.get(url, headers=CBOE_CDN_HEADERS, timeout=timeout)
     resp.raise_for_status()
     payload: object = resp.json()
     return payload

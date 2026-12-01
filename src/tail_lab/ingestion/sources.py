@@ -44,6 +44,7 @@ import requests
 from tail_lab.observability import log_event
 
 __all__ = [
+    "CBOE_CDN_HEADERS",
     "SOURCE_FAILURES",
     "AllSourcesFailed",
     "Source",
@@ -57,6 +58,18 @@ __all__ = [
 
 
 _LOGGER = logging.getLogger(__name__)
+
+#: Since 2026-11-20 Cloudflare in front of Cboe's ``delayed_quotes/options``
+#: JSON answers 403 (an HTML challenge page) to any request without a
+#: cboe.com ``Referer`` -- whatever the User-Agent -- and every chain sweep
+#: from 11-20 to 12-01 collected nothing. The Referer is what cboe.com's own
+#: quote pages send; the User-Agent stays honest about who is asking. Both
+#: readers of that endpoint (the chain sweep and the listed-expiry refresh)
+#: send it. The ``daily_prices`` CSVs do not need it.
+CBOE_CDN_HEADERS: dict[str, str] = {
+    "User-Agent": "Mozilla/5.0 (tail-lab ingestion bot)",
+    "Referer": "https://www.cboe.com/",
+}
 
 
 def find_header_line(raw: str, *, header_prefix: str = "DATE,") -> int:
