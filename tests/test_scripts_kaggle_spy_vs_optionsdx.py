@@ -16,6 +16,7 @@ import pandas as pd
 import pytest
 
 from tail_lab.contracts.optionsdx import DATASET as ODX_DATASET
+from tail_lab.contracts.optionsdx import MONEYNESS_MAX, MONEYNESS_MIN
 from tail_lab.ingestion.kaggle_spy import ingest_kaggle_spy_year, read_year
 from tail_lab.lake.store import DeltaLakeStore
 
@@ -31,7 +32,7 @@ _SPEC.loader.exec_module(script)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "kaggle_spy_sample.json"
 #: Roughly SPY's close on the fixture's two dates; every fixture strike sits
-#: inside optionsDX's 0.60-1.02 band against these.
+#: inside optionsDX's band (MONEYNESS_MIN-1.02) against these.
 SPOT = {pd.Timestamp("2023-01-03"): 380.0, pd.Timestamp("2023-12-29"): 475.31}
 
 
@@ -141,7 +142,7 @@ def test_the_band_edges_are_excluded_on_both_sides(kaggle: pd.DataFrame, days: i
     assert c is not None and c.keys_only_optionsdx == 0
 
 
-@pytest.mark.parametrize("moneyness", [0.595, 1.025])
+@pytest.mark.parametrize("moneyness", [MONEYNESS_MIN - 0.005, MONEYNESS_MAX + 0.005])
 def test_a_strike_just_outside_the_moneyness_band_is_not_a_gap(
     kaggle: pd.DataFrame, moneyness: float
 ) -> None:
@@ -201,3 +202,32 @@ def test_cents_round_rather_than_truncate() -> None:
     """1.15 - 1.12 is 2.9999999999999805 cents in floating point: rounding
     makes it 3 (outside the 2-cent tolerance); truncation would make it 2."""
     assert script._cents(pd.Series([1.15 - 1.12])).tolist() == [3]
+
+
+def test_a_partition_stored_at_the_old_floor_is_compared_only_on_its_band(
+    kaggle: pd.DataFrame,
+) -> None:
+    """optionsDX partitions ingested before 2026-12-03 stop at 0.60. A Kaggle
+    strike at 0.50 is a gap only once optionsDX could have held it."""
+    deep = kaggle.iloc[[0]].copy()
+    deep["strike"] = round(SPOT[deep["quote_date"].iloc[0]] * 0.50, 2)
+    with_deep = pd.concat([kaggle, deep], ignore_index=True)
+    odx = _optionsdx_from(kaggle)
+    assert (odx["strike"] / odx["spot"]).min() >= 0.60
+    old = script.compare(with_deep, odx)
+    assert old is not None and old.keys_only_kaggle == 0
+    assert old.moneyness_floor == 0.60  # what the report header prints
+    assert "moneyness 0.6-" in script._render(2023, old)
+    # A re-ingested partition reaches 0.40, so the same strike now counts.
+    reingested = pd.concat(
+        [
+            odx,
+            _optionsdx_from(kaggle.iloc[[1]]).assign(
+                strike=0.45 * SPOT[kaggle["quote_date"].iloc[1]]
+            ),
+        ],
+        ignore_index=True,
+    )
+    new = script.compare(with_deep, reingested)
+    assert new is not None and new.keys_only_kaggle == 1
+    assert new.moneyness_floor == MONEYNESS_MIN

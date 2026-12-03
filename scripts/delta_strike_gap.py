@@ -18,7 +18,8 @@ For the first quote date of every month it computes, for each target delta:
   convention is not ours (docs/adr/0029).
 
 A target is **unreachable** that day when even the deepest listed put with an
-implied vol (the panel holds moneyness >= 0.60, ``contracts/optionsdx``) has a
+implied vol (the panel holds moneyness >= ``contracts.optionsdx.MONEYNESS_MIN``;
+0.60 before the 2026-12-03 re-ingest, 0.40 after) has a
 larger |delta| than the target -- the market's strike lies below the panel.
 Rows are grouped by the VIX close that day (the VIX panel's spot is the index)
 on the platform's bands (``contracts/regime``), read as levels without the

@@ -16,8 +16,8 @@ import pytest
 
 from tail_lab.lake.store import DeltaLakeStore
 from tail_lab.research.quote_coverage import (
+    CHAIN_DEPTH_PCT,
     COVERAGE_SYMBOLS,
-    STORED_DEPTH_PCT,
     compute_quote_coverage,
     depth_rows,
     regime_by_day,
@@ -83,7 +83,9 @@ def test_counts_a_session_only_when_a_quote_clears_the_marking_bar(tmp_path: Pat
     # (month, oom, band, usable, traded): the 14-16% bucket is usable once in
     # March (D1) though quoted twice, and traded-but-unusable in April.
     assert sorted(odx.cells) == [(0, 2, 0, 1, 0), (0, 14, 1, 1, 1), (1, 14, 1, 0, 1)]
-    assert odx.stored_depth_pct == STORED_DEPTH_PCT["optionsdx"]
+    # Measured from what the partition holds: its deepest put sits in the
+    # 14-16% bucket, so cells below 16% out were never stored.
+    assert odx.stored_depth_pct == 16
 
 
 def test_depth_rows_split_usable_sessions_by_the_regime_they_were_in(tmp_path: Path) -> None:
@@ -230,3 +232,70 @@ def test_a_row_dated_after_as_of_is_dropped_even_inside_an_eligible_partition(
     )
     coverage = compute_quote_coverage(store, symbol="spy", as_of=dt.date(2026, 1, 2))
     assert [s.source for s in coverage.sources] == ["optionsdx"]
+
+
+def test_depth_is_what_the_partition_read_holds_not_what_the_slice_allows(
+    tmp_path: Path,
+) -> None:
+    """optionsDX was ingested at a 0.60 floor before 2026-12-03 and re-ingested
+    at 0.40 after. An as_of before the re-ingest reads the old partition, so
+    it must report 40% out; a fixed depth would draw 40-58% as a market that
+    quoted nothing, when nothing was ever stored there."""
+    store = _store(tmp_path)  # old partition, 2026-01-01, deepest put 15% out
+    store.write_bronze(
+        "optionsdx_quotes_spy",
+        dt.date(2026, 1, 2),
+        pd.DataFrame([_quote(D1, 61.0, 20, 0.05, 0.06)]),  # 39% out: the old floor
+    )
+    store.write_bronze(
+        "optionsdx_quotes_spy",
+        dt.date(2026, 12, 3),
+        pd.DataFrame([_quote(D1, 61.0, 20, 0.05, 0.06), _quote(D1, 45.0, 20, 0.01, 0.015)]),
+    )
+    before = compute_quote_coverage(store, symbol="spy", as_of=dt.date(2026, 6, 1))
+    after = compute_quote_coverage(store, symbol="spy", as_of=dt.date(2026, 12, 3))
+    assert before.sources[0].stored_depth_pct == 40
+    assert after.sources[0].stored_depth_pct == 56  # 55% out -> the 54-56 bucket
+
+
+@pytest.mark.parametrize(
+    ("strike", "depth"),
+    [
+        (60.0, 42),  # exactly on the old 0.60 floor: it sits in, and draws, 40-42
+        (61.0, 40),
+        (40.0, 60),  # exactly on the 0.40 floor: folded into 58-60, never a 60-62 row
+        (45.0, 56),
+    ],
+)
+def test_depth_sits_below_every_held_cell(tmp_path: Path, strike: float, depth: int) -> None:
+    store = _store(tmp_path)
+    store.write_bronze(
+        "optionsdx_quotes_spy",
+        dt.date(2026, 1, 2),
+        pd.DataFrame([_quote(D1, strike, 20, 0.05, 0.06)]),
+    )
+    coverage = compute_quote_coverage(store, symbol="spy", as_of=dt.date(2026, 6, 1))
+    odx = coverage.sources[0]
+    assert odx.stored_depth_pct == depth
+    # The surface hatches every cell at or past the depth as never stored, so
+    # a held quote there would be drawn as missing data.
+    assert all(oom < odx.stored_depth_pct for _, oom, *_ in odx.cells)
+    assert all(row.oom < odx.stored_depth_pct for row in coverage.depth)
+
+
+def test_the_chain_reports_its_slice_depth_whatever_it_found_listed() -> None:
+    """The chain always collects to 60% out; a name with nothing listed past
+    25% was still collected there, so its cells are held-unquoted, not
+    never-collected."""
+    presence = pd.DataFrame({"d": [D1], "oom": [24], "band": [1], "usable": [1], "traded": [0]})
+    assert summarise_source("chain", presence, [D1]).stored_depth_pct == 60
+
+
+def test_both_quote_sources_reach_the_same_depth() -> None:
+    """The Marks grid reads optionsDX and the forward chain as one surface;
+    if their floors drift apart, one source's deep rows read as missing."""
+    from tail_lab.contracts.option_chain import MONEYNESS_MIN as chain_floor
+    from tail_lab.contracts.optionsdx import MONEYNESS_MIN as optionsdx_floor
+
+    assert optionsdx_floor == chain_floor == 0.40
+    assert CHAIN_DEPTH_PCT == 60

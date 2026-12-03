@@ -115,7 +115,7 @@ OPTIONSDX_HEADER = (
 def _optionsdx_rows() -> list[str]:
     """One quote day, invented numbers, every branch the parser has.
 
-    Carries strikes inside and outside the 0.60-1.02 moneyness band, a tenor
+    Carries strikes inside and outside the moneyness band (MONEYNESS_MIN-1.02), a tenor
     past MAX_DTE_DAYS, a zero-ask row that must be dropped, a zero-BID row
     that must be KEPT (a far-OTM put with no resting offer is a real market
     state), and a blank ``P_IV`` -- optionsDX leaves greeks blank on illiquid

@@ -513,7 +513,9 @@ class DeribitWritePlan:
 
 
 def _to_ms(stamp: object) -> int:
-    return int(pd.Timestamp(stamp).value // 1_000_000)  # type: ignore[arg-type]
+    if not isinstance(stamp, dt.datetime | str):
+        raise TypeError(f"expected a timestamp, got {type(stamp).__name__}")
+    return int(pd.Timestamp(stamp).value // 1_000_000)
 
 
 def earliest_observed_ms(observed: pd.Series[pd.Timestamp]) -> int:

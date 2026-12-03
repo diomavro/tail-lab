@@ -23,7 +23,7 @@ an exact strike match and bid > 0 -- the spread cap does not apply on exit. When
 (the American put's exercise value), counted per rule as
 ``exits_at_intrinsic``. Almost all of those are not refused bids: the panel keeps
 only strikes within ``contracts.optionsdx`` MONEYNESS_MIN..MONEYNESS_MAX
-(0.60-1.02) of spot, so a put more than 2% in the money at exit has no quote at
+of spot (0.60-1.02 until the 2026-12-03 re-ingest, 0.40-1.02 after), so a put more than 2% in the money at exit has no quote at
 all (``exits_beyond_panel``). Intrinsic drops the time value such a put still
 has, and that happens on crash exits, so it biases sold-rule returns, winners
 and hedge growth AGAINST the put; the same truncation marks a deep put at

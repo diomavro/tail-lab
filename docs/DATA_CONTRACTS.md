@@ -899,10 +899,11 @@ dataset regardless.
 
 ### The slice
 
-Puts only, strike within **0.60-1.02** of spot, **0-120 days** to expiry — the
-existing sweep grid (30% out, 12 weeks) with headroom, not a maximal band. The
-corpus is 8.2 GB uncompressed against ~8.8 GB free, so it is never extracted
-whole: archives are expanded one at a time into a temp directory that is
+Puts only, strike within **0.40-1.02** of spot, **0-120 days** to expiry. The
+floor matches the forward chain's, so both quote sources reach 60% out; it was
+0.60 until 2026-12-03 (partitions ingested before then stop at 40% out), and
+widening it added 7.4% of SPY rows (3.9% in 2023q4, 27% in 2010). The corpus is 8.2 GB uncompressed, so it is
+never extracted whole: archives are expanded one at a time into a temp directory that is
 reclaimed before the next. Peak disk is one archive (~40 MB for a VIX year,
 ~200 MB for the largest SPX quarter).
 

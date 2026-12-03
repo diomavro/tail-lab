@@ -61,12 +61,13 @@ is the INDEX, while VIX options settle on VIX FUTURES, so ``strike/spot`` is
 not moneyness against the contract -- and there is no ``ohlcv_vix`` dataset
 regardless.
 
-**The slice.** Puts only, strike within 0.60-1.02 of spot, 0-120 days to
-expiry. Chosen to cover the whole existing sweep grid with headroom --
-``SWEEP_MONEYNESS`` reaches 30% out (0.70 moneyness) and
-``SWEEP_TENORS_WEEKS`` reaches 12 weeks (84 days) -- rather than to be
-maximal. The full corpus is 8.2 GB uncompressed against 8.8 GB of free disk, so
-storing it whole is not an option; this band keeps ~32% of rows.
+**The slice.** Puts only, strike within 0.40-1.02 of spot, 0-120 days to
+expiry. The floor matches the forward chain's (``contracts/option_chain.py``),
+so the Marks surface reads both sources to the same 60% depth; it was 0.60
+until 2026-12-03, and partitions ingested before then stop at 40% out.
+Widening 0.60 -> 0.40 added 7.4% of SPY rows (3.9% in 2023q4, 27% in 2010), and
+2,459 puts in the 0.40-0.60 band carried a bid in March 2020 alone. The full
+corpus is 8.2 GB uncompressed, so storing it whole is not an option.
 
 **No open interest.** optionsDX does not publish it, so unlike
 ``option_chain_snapshot`` the liquidity screen here has to lean on ``volume``
@@ -92,9 +93,9 @@ STRIKE_MAX = 100_000.0
 PREMIUM_MIN = 0.0
 PREMIUM_MAX = 100_000.0
 
-#: Moneyness band retained (strike / spot). Covers `SWEEP_MONEYNESS`'s deepest
-#: cell (30% out = 0.70) with headroom, and a little way through the money.
-MONEYNESS_MIN = 0.60
+#: Moneyness band retained (strike / spot): down to 60% out, the forward
+#: chain's depth, and a little way through the money.
+MONEYNESS_MIN = 0.40
 MONEYNESS_MAX = 1.02
 
 #: Longest tenor retained, in days. `SWEEP_TENORS_WEEKS` reaches 12 weeks (84
