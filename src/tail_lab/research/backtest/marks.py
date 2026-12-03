@@ -127,7 +127,8 @@ def _select_expiry(chain: pd.DataFrame, target: dt.date) -> pd.Timestamp | None:
     expiries = chain["expiration"].drop_duplicates().sort_values()
     eligible = expiries[expiries >= pd.Timestamp(target)]
     if not eligible.empty:
-        return pd.Timestamp(eligible.iloc[0])
+        first: pd.Timestamp = pd.Timestamp(eligible.iloc[0])
+        return first
     return None
 
 
