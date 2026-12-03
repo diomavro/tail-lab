@@ -9,8 +9,9 @@ quotes is a model result wearing a market label.
 Two quote sources feed it, and they never overlap in time:
 
 - ``optionsdx_quotes_<sym>`` -- the 2010-2023 vendor archive, stored only for
-  moneyness 0.60-1.02 and 0-120 days (``contracts/optionsdx.py``'s slice), so
-  nothing deeper than 40% OOM was ever kept.
+  moneyness 0.40-1.02 and 0-120 days (``contracts/optionsdx.py``'s slice).
+  Partitions ingested before 2026-12-03 used 0.60, so an ``as_of`` before
+  the re-ingest sees nothing deeper than 40% OOM.
 - ``option_chain_snapshot`` -- the forward sweep since 2026-08-26, one
   partition per session, moneyness 0.40-1.05.
 
@@ -37,6 +38,7 @@ from pydantic import BaseModel
 
 from tail_lab.contracts.option_chain import DATASET as CHAIN_DATASET
 from tail_lab.contracts.option_chain import DEFAULT_SNAPSHOT_SYMBOLS
+from tail_lab.contracts.option_chain import MONEYNESS_MIN as CHAIN_MONEYNESS_MIN
 from tail_lab.contracts.optionsdx import DATASET as OPTIONSDX_DATASET
 from tail_lab.contracts.optionsdx import SYMBOLS as OPTIONSDX_SYMBOLS
 from tail_lab.contracts.regime import REGIME_LABELS
@@ -52,8 +54,10 @@ OOM_STEP = 2
 #: Tenor bands, as (label, last day-to-expiry inclusive). 120 is the deepest
 #: tenor optionsDX stored, so the chain is cut there too: like for like.
 TENOR_BANDS: tuple[tuple[str, int], ...] = (("<=2w", 14), ("2-6w", 42), ("6-17w", 120))
-#: How deep each source ever stored a put (``1 - min moneyness``, in %).
-STORED_DEPTH_PCT: dict[Source, int] = {"optionsdx": 40, "chain": 60}
+#: How deep the forward chain collects a put (``1 - min moneyness``, in %),
+#: fixed since it began. optionsDX's depth is measured per partition instead
+#: (:func:`stored_depth`): its floor moved from 0.60 to 0.40 on 2026-12-03.
+CHAIN_DEPTH_PCT = round((1 - CHAIN_MONEYNESS_MIN) * 100)
 
 #: VIX options settle on futures, so ``strike / spot`` against the index is
 #: not moneyness (``contracts/optionsdx.py``) and a depth grid would lie.
@@ -124,7 +128,11 @@ def presence_sql(relation: str, symbol: str) -> str:
         SELECT d,
                -- Rounded before the floor: 1 - 90/100 is 0.0999... in binary, and a
                -- strike exactly 10% out must not land in the 8% bucket.
-               CAST(FLOOR(ROUND((1 - m) * 100, 6) / {OOM_STEP}) * {OOM_STEP} AS INTEGER) AS oom,
+               -- LEAST: a put exactly on the 0.40 floor is 60% out and would open a
+               -- 60-62 row that neither source stores; it belongs to the deepest
+               -- bucket a source collects.
+               LEAST(CAST(FLOOR(ROUND((1 - m) * 100, 6) / {OOM_STEP}) * {OOM_STEP} AS INTEGER),
+                     {CHAIN_DEPTH_PCT - OOM_STEP}) AS oom,
                CASE {band_case} END AS band,
                MAX(CASE WHEN bid > 0 AND ask > 0
                          AND (ask - bid) / ((ask + bid) / 2) <= {MAX_RELATIVE_SPREAD}
@@ -134,6 +142,26 @@ def presence_sql(relation: str, symbol: str) -> str:
         WHERE dte BETWEEN 1 AND {TENOR_BANDS[-1][1]}
         GROUP BY 1, 2, 3
     """
+
+
+def stored_depth(source: Source, presence: pd.DataFrame) -> int:
+    """How far out the partition read holds a put; below it a cell was never
+    stored, which the surface hatches rather than drawing as a market that
+    quoted nothing.
+
+    The chain's floor has never moved, so its depth is the slice's: a name
+    listing nothing past 25% out was still COLLECTED to 60%, and those cells
+    are "held, unquoted". optionsDX's floor moved (0.60 -> 0.40 on
+    2026-12-03) and an ``as_of`` before the re-ingest reads the old
+    partition, so its depth is the far edge of the deepest bucket holding any
+    quote -- which keeps every held cell inside the depth by construction.
+    A put exactly on the old 0.60 floor sits in the 40-42 bucket, so an old
+    partition reports 42 -- that row holds real quotes. One exactly on the
+    0.40 floor is folded into 58-60 by ``presence_sql``, so no depth passes
+    60."""
+    if source == "chain" or presence.empty:
+        return CHAIN_DEPTH_PCT
+    return int(presence["oom"].max()) + OOM_STEP
 
 
 def summarise_source(
@@ -168,7 +196,7 @@ def summarise_source(
         first=ordered[0],
         last=ordered[-1],
         sessions=len(ordered),
-        stored_depth_pct=STORED_DEPTH_PCT[source],
+        stored_depth_pct=stored_depth(source, presence),
         months=months,
         month_sessions=[month_counts[m] for m in months],
         cells=cells,

@@ -34,7 +34,7 @@ over these observations would understate its standard error by roughly the
 square root of the window length, so none is reported.
 
 **A target the panel cannot hold is refused, not approximated.** The panel
-keeps strikes of 0.60-1.02 x spot and expiries up to 120 days
+keeps strikes of 0.40-1.02 x spot and expiries up to 120 days
 (``contracts.optionsdx``). A target outside that is a ``ValueError``, and a
 quote date whose nearest put sits more than ``STRIKE_TOLERANCE`` from the
 target strike or ``TENOR_TOLERANCE_DAYS`` from the target tenor yields no

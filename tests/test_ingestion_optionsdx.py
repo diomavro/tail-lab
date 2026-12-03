@@ -328,3 +328,16 @@ def test_overlapping_archives_are_deduped_not_quarantined(tmp_path: Path, sample
     stored = store.read_bronze_as_of(f"{DATASET}_spy", dt.date(2026, 9, 3))
     assert len(stored) == result.valid_rows
     assert not stored.duplicated(subset=["underlying", "quote_date", "expiration", "strike"]).any()
+
+
+def test_the_wing_reaches_sixty_percent_out_like_the_forward_chain(sample: str) -> None:
+    """The Marks surface reads optionsDX and the forward chain to one depth,
+    so a put 50% out must be kept and one 62% out must not. Pinned on a real
+    row (SPY 2014-01-03, spot 182.90, strike 91 = 0.498 x spot) because the
+    0.60 floor this replaced silently emptied every row below 40% out."""
+    header, deep = sample.splitlines()[:2]
+    assert ", 91.000000, " in deep
+    deeper = deep.replace(", 91.000000, ", ", 69.000000, ")  # 0.377 x spot
+    frame, _ = parse_optionsdx_month("spy", "\n".join([header, deep, deeper]) + "\n")
+    assert frame["strike"].tolist() == [91.0]
+    assert MONEYNESS_MIN <= 0.40

@@ -18,6 +18,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from tail_lab.contracts.optionsdx import MONEYNESS_MAX, MONEYNESS_MIN
 from tail_lab.lake.store import DeltaLakeStore
 from tail_lab.research.vrp import (
     MIN_RETURNS,
@@ -224,7 +225,9 @@ def test_an_observation_reports_strike_over_that_days_spot() -> None:
     assert summary.moneyness == 0.95
 
 
-@pytest.mark.parametrize(("moneyness", "target_days"), [(0.60, 30), (1.02, 30), (1.0, 120)])
+@pytest.mark.parametrize(
+    ("moneyness", "target_days"), [(MONEYNESS_MIN, 30), (MONEYNESS_MAX, 30), (1.0, 120)]
+)
 def test_a_target_at_the_panels_edge_is_accepted(moneyness: float, target_days: int) -> None:
     """The fixture holds no put there, so the answer is 'nothing measured'
     -- a LookupError -- never a refusal of the target itself."""
@@ -264,7 +267,7 @@ def test_quote_dates_count_dates_not_rows_and_include_blank_iv_dates() -> None:
 
 
 @pytest.mark.parametrize(
-    ("moneyness", "target_days"), [(1.10, 30), (0.50, 30), (1.0, 0), (1.0, 121)]
+    ("moneyness", "target_days"), [(1.10, 30), (MONEYNESS_MIN - 0.05, 30), (1.0, 0), (1.0, 121)]
 )
 def test_a_target_the_panel_cannot_hold_is_refused(moneyness: float, target_days: int) -> None:
     quotes = pd.DataFrame([_quote(DAYS[0], 28)])

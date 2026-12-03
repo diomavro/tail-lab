@@ -69,9 +69,16 @@ class Comparison:
     median_abs_bid_diff: float
     median_abs_ask_diff: float
     share_outside_tolerance: float
+    #: The moneyness floor compared on: 0.60 against a partition ingested
+    #: before 2026-12-03, else ``MONEYNESS_MIN``.
+    moneyness_floor: float
 
 
-def _in_band(frame: pd.DataFrame, spot: pd.Series) -> pd.DataFrame:
+#: The optionsDX floor before the 2026-12-03 re-ingest (now ``MONEYNESS_MIN``).
+_LEGACY_FLOOR = 0.60
+
+
+def _in_band(frame: pd.DataFrame, spot: pd.Series, floor: float) -> pd.DataFrame:
     """Rows on the compared band, using optionsDX's spot for the date.
 
     Applied to BOTH corpora with one definition (calendar DTE, the same spot),
@@ -84,7 +91,7 @@ def _in_band(frame: pd.DataFrame, spot: pd.Series) -> pd.DataFrame:
     dte = (out["expiration"] - out["quote_date"]).dt.days
     keep = (
         dte.between(COMPARED_MIN_DTE, COMPARED_MAX_DTE)
-        & (out["strike"] / out["spot"]).between(MONEYNESS_MIN, MONEYNESS_MAX)
+        & (out["strike"] / out["spot"]).between(floor, MONEYNESS_MAX)
         & (out["ask"] > 0)
     )
     return out.loc[keep]
@@ -103,8 +110,13 @@ def compare(kaggle: pd.DataFrame, optionsdx: pd.DataFrame, *, worst: int = 5) ->
         return None
     odx = optionsdx[optionsdx["quote_date"].isin(shared)]
     spot = odx.groupby("quote_date")["spot"].first()
-    kag = _in_band(kaggle[kaggle["quote_date"].isin(shared)], spot)
-    odx = _in_band(odx, spot)
+    # A partition ingested before 2026-12-03 stops at 0.60; comparing Kaggle
+    # down to today's 0.40 against it would file every deeper Kaggle strike
+    # as a gap optionsDX never had the chance to fill.
+    held = (odx["strike"] / odx["spot"]).min()
+    floor = _LEGACY_FLOOR if held >= _LEGACY_FLOOR else MONEYNESS_MIN
+    kag = _in_band(kaggle[kaggle["quote_date"].isin(shared)], spot, floor)
+    odx = _in_band(odx, spot, floor)
 
     joined = kag[[*_KEY, "bid", "ask"]].merge(
         odx[[*_KEY, "bid", "ask"]], on=_KEY, how="outer", suffixes=("_k", "_o"), indicator=True
@@ -131,6 +143,7 @@ def compare(kaggle: pd.DataFrame, optionsdx: pd.DataFrame, *, worst: int = 5) ->
         median_ask_diff=float(ask_diff.median()),
         median_abs_bid_diff=float(bid_diff.abs().median()),
         median_abs_ask_diff=float(ask_diff.abs().median()),
+        moneyness_floor=floor,
         share_outside_tolerance=float(outside.mean()) if len(both) else 0.0,
     )
 
@@ -138,7 +151,7 @@ def compare(kaggle: pd.DataFrame, optionsdx: pd.DataFrame, *, worst: int = 5) ->
 def _render(year: int, c: Comparison) -> str:
     lines = [
         f"Kaggle (Alpha Vantage) vs optionsDX -- SPY puts, {year}: moneyness "
-        f"{MONEYNESS_MIN}-{MONEYNESS_MAX}, calendar DTE {COMPARED_MIN_DTE}-{COMPARED_MAX_DTE}, "
+        f"{c.moneyness_floor}-{MONEYNESS_MAX}, calendar DTE {COMPARED_MIN_DTE}-{COMPARED_MAX_DTE}, "
         "ask > 0",
         f"  dates compared {c.dates_compared}  (only Kaggle {c.dates_only_kaggle}, "
         f"only optionsDX {c.dates_only_optionsdx})",
