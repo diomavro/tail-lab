@@ -81,7 +81,6 @@ def run_sweep(
     notional: float,
     years: float,
     moneyness_grid: Sequence[float] = SWEEP_MONEYNESS,
-    tenor_grid: Sequence[float] = SWEEP_TENORS_WEEKS,
     dividends: DividendLookup | None = None,
 ) -> list[SweepPoint]:
     """Every cell of the grid, rolled over one already-loaded price path.
@@ -98,7 +97,7 @@ def run_sweep(
     """
     basis = PricingBasis(dividends=dividends)
     points: list[SweepPoint] = []
-    for tenor in tenor_grid:
+    for tenor in SWEEP_TENORS_WEEKS:
         for moneyness in moneyness_grid:
             try:
                 result = run_put_roll(

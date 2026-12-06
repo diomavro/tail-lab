@@ -46,13 +46,7 @@ class DataQualityReport(BaseModel):
     flags: list[AnomalyFlag]
 
 
-def scan_price_anomalies(
-    prices: pd.Series,
-    *,
-    spike_tol: float = SPIKE_TOL,
-    revert_frac: float = REVERT_FRAC,
-    stale_run: int = STALE_RUN,
-) -> list[AnomalyFlag]:
+def scan_price_anomalies(prices: pd.Series) -> list[AnomalyFlag]:
     """Flag bad ticks (spike-and-revert) and stale runs in an adjusted-close
     series indexed by trade date. Pure; a real (persisting) crash is not
     flagged because it doesn't revert on the next bar."""
@@ -68,9 +62,9 @@ def scan_price_anomalies(
         r_out = nxt / cur - 1.0
         net = abs(nxt / prev - 1.0)
         if (
-            abs(r_in) >= spike_tol
+            abs(r_in) >= SPIKE_TOL
             and r_in * r_out < 0  # reverses direction
-            and net <= (1.0 - revert_frac) * abs(r_in)  # comes back near the start
+            and net <= (1.0 - REVERT_FRAC) * abs(r_in)  # comes back near the start
         ):
             flags.append(
                 AnomalyFlag(
@@ -80,13 +74,13 @@ def scan_price_anomalies(
                 )
             )
 
-    # Stale: a run of >= stale_run identical consecutive closes.
+    # Stale: a run of >= STALE_RUN identical consecutive closes.
     run_start = 0
     for t in range(1, len(px) + 1):
         if t < len(px) and px[t] == px[t - 1]:
             continue
         run_len = t - run_start
-        if run_len >= stale_run:
+        if run_len >= STALE_RUN:
             flags.append(
                 AnomalyFlag(
                     date=dates[run_start],
