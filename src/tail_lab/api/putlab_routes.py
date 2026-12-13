@@ -329,22 +329,39 @@ def _snapshot(store: LakeStore, dataset: str, as_of: dt.date) -> str | None:
         return None
 
 
-def _rule(
-    kind: Literal["moneyness", "delta"], moneyness_pct: float, target_delta: float
-) -> StrikeRule:
-    """The strike rule a request asks for. Only the active rule's parameter is
-    read OR validated: the UI keeps both values, so a leftover one always
-    arrives, and an out-of-range leftover must not refuse a valid request."""
-    if kind == "moneyness":
-        if not 0.0 < moneyness_pct < 100.0:
-            raise HTTPException(status_code=422, detail="moneyness_pct must be in (0, 100)")
-        return ByMoneyness(moneyness_pct)
-    if not MIN_TARGET_DELTA <= target_delta <= MAX_TARGET_DELTA:
-        raise HTTPException(
-            status_code=422,
-            detail=f"target_delta must be in [{MIN_TARGET_DELTA}, {MAX_TARGET_DELTA}]",
-        )
-    return ByDelta(target_delta)
+def _strike_rule(
+    rule: Literal["moneyness", "delta"], moneyness_pct: float
+) -> Callable[..., StrikeRule]:
+    """A dependency reading the strike rule a request asks for, with this
+    route's defaults. Only the active rule's parameter is read OR validated:
+    the UI keeps both values, so a leftover one always arrives, and an
+    out-of-range leftover must not refuse a valid request."""
+
+    def read(
+        moneyness_pct: float = Query(
+            default=moneyness_pct,
+            description="Percent below spot for strike_rule=moneyness (0-100).",
+        ),
+        strike_rule: Literal["moneyness", "delta"] = Query(
+            default=rule, description="Pick strikes by distance below spot or by put delta."
+        ),
+        target_delta: float = Query(
+            default=0.10,
+            description="Absolute put delta for strike_rule=delta (model delta at realised vol).",
+        ),
+    ) -> StrikeRule:
+        if strike_rule == "moneyness":
+            if not 0.0 < moneyness_pct < 100.0:
+                raise HTTPException(status_code=422, detail="moneyness_pct must be in (0, 100)")
+            return ByMoneyness(moneyness_pct)
+        if not MIN_TARGET_DELTA <= target_delta <= MAX_TARGET_DELTA:
+            raise HTTPException(
+                status_code=422,
+                detail=f"target_delta must be in [{MIN_TARGET_DELTA}, {MAX_TARGET_DELTA}]",
+            )
+        return ByDelta(target_delta)
+
+    return read
 
 
 def _cited_dividend_snapshot(
@@ -395,23 +412,13 @@ def putlab_backtest(
     *,
     asset: str = Query(description="Underlying ticker, e.g. spy."),
     notional: float = Query(default=1000.0, gt=0, le=1_000_000),
-    moneyness_pct: float = Query(
-        default=5.0, description="Percent below spot for strike_rule=moneyness (0-100)."
-    ),
-    strike_rule: Literal["moneyness", "delta"] = Query(
-        default="moneyness", description="Pick strikes by distance below spot or by put delta."
-    ),
-    target_delta: float = Query(
-        default=0.10,
-        description="Absolute put delta for strike_rule=delta (model delta at realised vol).",
-    ),
+    rule: StrikeRule = Depends(_strike_rule("moneyness", 5.0)),
     tenor_weeks: float = Query(default=4.0, gt=0, le=52),
     years: float = Query(default=4.0, gt=0, le=20, description="Lookback window."),
     as_of: dt.date | None = Query(default=None, description="Simulation date; defaults to today."),
     store: LakeStore = Depends(get_lake_store),
 ) -> PutBacktestResult:
     resolved = _resolve_as_of(as_of)
-    rule = _rule(strike_rule, moneyness_pct, target_delta)
     cache_key = (asset, notional, rule, tenor_weeks, years, resolved.isoformat())
     hit = _BACKTEST_CACHE.get(cache_key)
     if hit is not None and hit[0] > time.monotonic():
@@ -561,23 +568,13 @@ def putlab_regime_verdict(
     *,
     asset: str = Query(description="Underlying ticker, e.g. spy."),
     notional: float = Query(default=1000.0, gt=0, le=1_000_000),
-    moneyness_pct: float = Query(
-        default=5.0, description="Percent below spot for strike_rule=moneyness (0-100)."
-    ),
-    strike_rule: Literal["moneyness", "delta"] = Query(
-        default="moneyness", description="Pick strikes by distance below spot or by put delta."
-    ),
-    target_delta: float = Query(
-        default=0.10,
-        description="Absolute put delta for strike_rule=delta (model delta at realised vol).",
-    ),
+    rule: StrikeRule = Depends(_strike_rule("moneyness", 5.0)),
     tenor_weeks: float = Query(default=4.0, gt=0, le=52),
     years: float = Query(default=4.0, gt=0, le=20),
     as_of: dt.date | None = Query(default=None),
     store: LakeStore = Depends(get_lake_store),
 ) -> RegimeVerdict:
     resolved = _resolve_as_of(as_of)
-    rule = _rule(strike_rule, moneyness_pct, target_delta)
     cache_key = (asset, notional, rule, tenor_weeks, years, resolved.isoformat())
     hit = _REGIME_VERDICT_CACHE.get(cache_key)
     if hit is not None and hit[0] > time.monotonic():
@@ -1153,16 +1150,7 @@ def putlab_leaderboard(
 
 @router.get("/api/putlab/metric-screen")
 def putlab_metric_screen(
-    moneyness_pct: float = Query(
-        default=10.0, description="Percent below spot for strike_rule=moneyness (0-100)."
-    ),
-    strike_rule: Literal["moneyness", "delta"] = Query(
-        default="moneyness", description="Pick strikes by distance below spot or by put delta."
-    ),
-    target_delta: float = Query(
-        default=0.10,
-        description="Absolute put delta for strike_rule=delta (model delta at realised vol).",
-    ),
+    rule: StrikeRule = Depends(_strike_rule("moneyness", 10.0)),
     tenor_weeks: float = Query(default=4.0, gt=0, le=52),
     years: float = Query(default=4.0, gt=0, le=20),
     top_k: int = Query(default=5, ge=2, le=15),
@@ -1178,7 +1166,6 @@ def putlab_metric_screen(
     # revalidate, single flight, shared screen slot) serves repeats at once.
     # A run on parameters already computed today returns that result, until a
     # deploy or restart empties the in-process memo.
-    rule = _rule(strike_rule, moneyness_pct, target_delta)
     cache_key = (rule, tenor_weeks, years, top_k, resolved.isoformat())
     try:
         comparison = _METRIC_SCREEN_CACHE.get(cache_key, _bakeoff(store, cache_key))
@@ -1203,16 +1190,7 @@ class _SignalTestRequest:
 
 
 def _signal_test_request(
-    strike_rule: Literal["moneyness", "delta"] = Query(
-        default="delta", description="Pick strikes by distance below spot or by put delta."
-    ),
-    target_delta: float = Query(
-        default=0.10,
-        description="Absolute put delta for strike_rule=delta (model delta at realised vol).",
-    ),
-    moneyness_pct: float = Query(
-        default=10.0, description="Percent below spot for strike_rule=moneyness (0-100)."
-    ),
+    rule: StrikeRule = Depends(_strike_rule("delta", 10.0)),
     tenor_weeks: float = Query(default=4.0, gt=0, le=52),
     signal_years: float = Query(default=4.0, gt=0, le=20),
     top_k: int = Query(default=5, ge=2, le=15),
@@ -1220,9 +1198,7 @@ def _signal_test_request(
 ) -> _SignalTestRequest:
     """The query parameters both signal-test routes take, validated as
     `/metric-screen` validates its own."""
-    return _SignalTestRequest(
-        _rule(strike_rule, moneyness_pct, target_delta), tenor_weeks, signal_years, top_k, as_of
-    )
+    return _SignalTestRequest(rule, tenor_weeks, signal_years, top_k, as_of)
 
 
 def _read_signal_test(store: LakeStore, req: _SignalTestRequest) -> SignalTestResult:
