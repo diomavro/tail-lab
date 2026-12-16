@@ -186,15 +186,20 @@ src/tail_lab/
     ├── main.py                 # Composition root: lifespan, middleware,
     │                           # exception handlers, router includes.
     ├── deps.py                 # (ADR 0037) The shared dependencies: one
-    │                           # cached lake store, settings, AsOfDep,
-    │                           # AssetQuery, RequireToken.
+    │                           # cached lake store, settings (read fresh),
+    │                           # one clock + AsOfDep, AssetQuery, RequireToken.
+    ├── auth.py                 # The bearer-token policy RequireToken wraps.
     ├── memo.py                 # RefreshingMemo, the one cache type.
     ├── schemas.py              # Response models.
-    └── routers/                # (ADR 0037) One APIRouter per desk function
-        ├── workspace.py        # (docs/adr/0021): backtest, sweep, verdicts...
-        ├── screen.py           # ranking, Bake-off, signal test, roll schedule.
-        ├── surface.py          # Surface, vol surface, coverage, marks.
-        └── book.py             # hedge overlay, book plans.
+    ├── ingest_routes.py        # Write/admin routes: not surfaces, so they
+    ├── feedback_routes.py      # stay flat. deribit_routes.py must keep its
+    ├── deribit_routes.py       # module name (docs/adr/0032's no-reader rule).
+    └── routers/                # (ADR 0037) One APIRouter per surface, named
+        ├── screen.py           # from docs/adr/0021's closed list:
+        ├── bake_off.py         # screen, bake_off, tape, regime, surface,
+        ├── tape.py             # marks, blotter, book, prior_art. ADR 0037
+        ├── ...                 # §4 says which endpoint goes where.
+        └── prior_art.py
 ```
 
 ### Module dependency direction — hard, machine-checked rule
@@ -250,7 +255,7 @@ Rules, precisely. **Distinguish two different arrows:**
 | New implied-vol surface analytic (forwards, smiles, no-arbitrage checks) | `research/vol_surface/` -- coordinates are log-forward moneyness `k = ln(K/F)` and total variance `w` (`docs/adr/0036`); a fit is never a certificate, so every diagnostic is evaluated on the observed range. |
 | New tail/strike-ladder analytic | `research/surface/<name>.py`. This package deliberately does **not** implement `OptionPricer`: it prices relative to an anchor and has no sigma, rate or clock (`docs/adr/0026`). |
 | New backtest strategy/screen | `research/backtest/` — must read exclusively through `lake/asof.py`; a test that tries to leak future data must fail (`docs/adr/0009`). |
-| New API endpoint | The router for its desk function (`docs/adr/0037` §4; until that batch lands, the matching `api/*_routes.py`). Four steps: inputs through `api/deps.py` dependencies, one call into `research/`, stamp `code_sha`, log. A cache is a `RefreshingMemo`, never a new dict. |
+| New API endpoint | **Today:** the existing `api/*_routes.py` module for its area, following that module's shape, with any cache a `RefreshingMemo`, never a new dict. **Once `docs/adr/0037`'s batches land:** inputs through `api/deps.py` dependencies (from batch 1), the router for its surface under `api/routers/` (from batch 5, §4), one call into `research/`, stamp `code_sha`, log. |
 | New env var / secret | Declared once, in the backend's settings module (mirrors `paper_app`'s `Settings` pattern). Never read `os.environ` elsewhere. If it's a credential, it's a `HUMAN_TODO.md` item, not something the agent provisions. |
 | New shared cross-layer type | `contracts/` — never duplicate a shape between `research` and `api`. |
 
