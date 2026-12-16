@@ -187,8 +187,8 @@ src/tail_lab/
     │                           # exception handlers, router includes.
     ├── deps.py                 # (ADR 0037) The shared dependencies: one
     │                           # cached lake store, settings (read fresh),
-    │                           # get_now/NowDep + AsOfDep, AssetQuery, RequireToken.
-    ├── auth.py                 # The bearer-token policy RequireToken wraps.
+    │                           # get_now/NowDep + AsOfDep, AssetQuery.
+    ├── auth.py                 # The bearer-token policy and RequireToken.
     ├── memo.py                 # RefreshingMemo, the one cache type.
     ├── schemas.py              # Response models.
     ├── ingest_routes.py        # Write/admin routes: not surfaces, so they

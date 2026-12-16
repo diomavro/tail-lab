@@ -154,8 +154,10 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      lake path.
    - **`RequireToken`:** `require_bearer_token` as a dependency over
      `SettingsDep`, so tests override settings instead of patching a module
-     global. It stays in `api/auth.py`; the policy in its docstring (404 when
-     unset, 401 when wrong, constant-time compare, fresh read) is unchanged.
+     global. It is defined in `api/auth.py`, beside the policy, not in
+     `deps.py` (see batch 2 on the import cycle). The policy in its docstring
+     (404 when unset, 401 when wrong, constant-time compare, fresh read) is
+     unchanged.
 
 2. **`DataNotKnown(LookupError)` is what "not known as of this date" means.**
    - `DataNotKnown` is defined in `lake/store.py`, beside `BronzeSnapshotMissing`.
@@ -291,7 +293,7 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
 5. **A route does four things.**
    1. Receive its inputs through dependencies.
    2. Make one call into `research/`.
-   3. Stamp `code_sha`.
+   3. Stamp `code_sha`, where the response already carries it.
    4. Log the run (`docs/STANDARDS.md` §f).
 
    Orchestration moves to `research/` functions whose results carry their own
@@ -303,9 +305,14 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
    - the backtest's benchmark, the roll schedule's per-leg reads, the coverage
      analytics, the Book's reads and the Surface's dividend fallback each move
      in a batch-6 step;
-   - `code_sha` is stamped one way, through one helper (batch 2 for the other
-     modules, batch 4 for `putlab_routes`). The wrapper response models
-     stay, because the frontend mirrors them by hand;
+   - `code_sha` is stamped one way, through one helper, which replaces
+     **only the stamps that exist today**: `deribit_routes.py:134` (used at
+     `:145` and `:191`), `putlab_memory_routes.py:138` and `putlab_routes`'
+     three `model_copy(update=…)` sites. Batch 2 does the first two and batch
+     4 the last. **No response gains a field.** `QuoteCoverage`,
+     `SymbolCoverage` and `VolSurface` carry no `code_sha` today and get
+     none, because the response shapes and the hand-mirrored `client.ts` do
+     not change. The wrapper response models stay as they are;
    - **stays:** the memory route's `run_id` provenance. It assembles the
      run's identity from snapshot ids the research result already carries,
      which is stamping, the route's step 3, not research;
@@ -353,8 +360,10 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
 - **An as-of read that moves gets a future-partition test** in the same PR:
   seed a bronze partition after the request's `as_of`, and assert the result
   does not see it. This applies to the backtest benchmark, the roll schedule's
-  per-leg reads and the Surface's dividend fallback, and to the price loaders
-  if they leave `put_roll.py`.
+  per-leg reads, the Surface's dividend fallback, the coverage analytics, and
+  the Book's as-of `_snapshot` reads (`putlab_routes.py:1426-1428,
+  1536-1538, 1613-1614`), and to the price loaders if they leave
+  `put_roll.py`.
 - **The store's caches are already shared without a lock.**
   `DeltaLakeStore`'s frame and history caches are unlocked `OrderedDict`s
   (`lake/store.py`, around lines 309–316 and 475–483), so a `move_to_end`
@@ -409,7 +418,9 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
      `deps.get_lake_store`:** `putlab_routes.py:277`, `main.py:122` and
      `ingest_routes.py:70`. So the process holds one store, and existing test
      overrides on any of those names override them all until their batch
-     rewrites them.
+     rewrites them. `tests/test_api_putlab.py:440` patches
+     `main.putlab_lake_store`, a name that goes away, so it is renamed to
+     `main.get_lake_store` in this batch.
    - The store-cache lock lands here, since this is the first batch that widens
      sharing.
    - Measure a marks request cold and warm, before and after, and put the
@@ -420,8 +431,13 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
      aspirational" heading, to match. Guarded.
 2. **Deps everywhere outside `putlab_routes`:** `main`, `coverage`,
    `vol_surface`, `putlab_memory` (which ends the cold verdict recording),
-   `deribit`, `feedback`, `ingest`, and auth as a dependency. The
-   `code_sha` helper lands here for these modules.
+   `deribit`, `feedback`, `ingest`, and auth as a dependency. The `code_sha`
+   helper lands here and replaces the Deribit and memory stamps only.
+   - **Import cycle:** `RequireToken` needs `SettingsDep` from `deps.py`. If
+     `deps.py` also imported `auth.py` to re-export it, the two would import
+     each other. So the edge runs one way: `auth.py` imports `deps`
+     (`get_settings`) and defines `RequireToken`, routes import it from
+     `auth`, and `deps.py` never imports `auth`.
    - The ingest and Deribit `_utcnow`s and the chain status's local
      `dt.date.today()` become `get_now`.
    - The tests move to the one clock in the same PR:
@@ -446,13 +462,15 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
      and `warm_leaderboard`'s `_resolve_as_of(None)` become the one `now`
      parameter, defaulting to `get_now` (Decision 1). The midnight-crossing
      warm test passes a fake `now` instead of patching `_resolve_as_of`.
-   - **The memo registry and `reset_all()` land here**, covering `putlab_routes`'
-     memos and marks' two.
-   - Batch 2's `code_sha` helper takes over every `putlab_routes` stamp
-     (today three `model_copy(update=…)` sites and the wrapper models).
+   - **The memo registry and `reset_all()` land here**, covering
+     `putlab_routes`' memos, marks' two and `vol_surface_routes._SURFACE_MEMO`
+     (`vol_surface_routes.py:31`).
+   - Batch 2's `code_sha` helper takes over `putlab_routes`' three
+     `model_copy(update=…)` stamps.
    - The tests that change:
-     - the two hand-kept cache-clearing lists, and marks' direct clears,
-       become `reset_all()`;
+     - the two hand-kept cache-clearing lists, marks' direct clears and
+       `tests/test_api_vol_surface.py:36, 42`'s
+       `vol_surface_routes._SURFACE_MEMO.clear()` become `reset_all()`;
      - `test_accuracy_never_404s_even_with_nothing_to_report`
        (`tests/test_api_putlab.py:1037`) sends `asset=nosuchticker`, 12
        characters, which `AssetQuery` rejects with a 422. It switches to a
@@ -461,7 +479,7 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
      - tests that drive a cache by `.get`/`[key] =` on a private dict move
        to the memo's API;
      - `test_the_plan_cache_starts_over_instead_of_growing_per_keystroke`
-       (`tests/test_api_putlab.py:1710`) pins the "starts over at 256"
+       (`tests/test_api_putlab.py:1709`) pins the "starts over at 256"
        behaviour that `max_entries` eviction replaces, so it is rewritten to
        pin the bound instead.
 5. **The split into `api/routers/`.** Verbatim moves only, with
