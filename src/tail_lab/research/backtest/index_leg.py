@@ -312,7 +312,7 @@ def _first_vintages(rates: pd.DataFrame) -> pd.DataFrame:
 
 def compound(rate: np.ndarray, gaps: np.ndarray) -> np.ndarray:
     """Growth factor of an annual ``rate`` held over calendar-day ``gaps``."""
-    return (1.0 + rate) ** (gaps / DAYS_PER_YEAR)
+    return np.asarray((1.0 + rate) ** (gaps / DAYS_PER_YEAR), dtype=np.float64)
 
 
 def bill_rates_in_force(rates: pd.DataFrame, dates: pd.DatetimeIndex) -> np.ndarray:
