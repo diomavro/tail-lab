@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from tail_lab.api import marks_routes
+from tail_lab.api import deps, marks_routes
 from tail_lab.api.main import app
 from tail_lab.lake.store import DeltaLakeStore
 
@@ -42,13 +42,18 @@ def store(tmp_path: Path) -> DeltaLakeStore:
 
 @pytest.fixture
 def client(store: DeltaLakeStore) -> Iterator[TestClient]:
-    marks_routes._CACHE.clear()
-    app.dependency_overrides[marks_routes.get_lake_store] = lambda: store
+    _clear_memos()
+    app.dependency_overrides[deps.get_lake_store] = lambda: store
     try:
         yield TestClient(app)
     finally:
-        app.dependency_overrides.pop(marks_routes.get_lake_store, None)
-        marks_routes._CACHE.clear()
+        app.dependency_overrides.pop(deps.get_lake_store, None)
+        _clear_memos()
+
+
+def _clear_memos() -> None:
+    marks_routes._PINNED.clear()
+    marks_routes._TODAY.clear()
 
 
 def test_serves_the_grid(client: TestClient) -> None:
@@ -88,15 +93,23 @@ def test_a_repeat_request_is_served_from_the_memo(
     assert calls == ["spy"]
 
 
-def test_the_memo_is_bounded_whatever_as_of_a_caller_sends(client: TestClient) -> None:
-    for day in range(1, 41):
-        client.get(
-            "/api/putlab/marks", params={"symbol": "spy", "as_of": f"2026-02-{day % 28 + 1:02d}"}
-        )
-        client.get(
-            "/api/putlab/marks", params={"symbol": "spy", "as_of": f"2026-03-{day % 28 + 1:02d}"}
-        )
-    assert len(marks_routes._CACHE) <= marks_routes._MAX_ENTRIES
+def test_the_memo_is_bounded_whatever_as_of_a_caller_sends(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # as_of is caller-chosen, so every date is a new key: past the cap the
+    # oldest entry must go (it is rebuilt on its next request), or a crawler
+    # walking the calendar grows the process without limit.
+    spy = _Counting()
+    monkeypatch.setattr(marks_routes, "compute_quote_coverage", spy)
+    days = [dt.date(2026, 1, 2) + dt.timedelta(days=i) for i in range(33)]
+    for day in days:
+        resp = client.get("/api/putlab/marks", params={"symbol": "spy", "as_of": day.isoformat()})
+        assert resp.status_code == 200  # a failure is never memoised, so would prove nothing
+    assert len(spy.calls) == 33
+    client.get("/api/putlab/marks", params={"symbol": "spy", "as_of": days[-1].isoformat()})
+    assert len(spy.calls) == 33  # the newest is still held
+    client.get("/api/putlab/marks", params={"symbol": "spy", "as_of": days[0].isoformat()})
+    assert len(spy.calls) == 34  # the oldest was evicted
 
 
 def test_a_lake_that_cannot_be_read_is_a_logged_503(
@@ -111,13 +124,6 @@ def test_a_lake_that_cannot_be_read_is_a_logged_503(
     assert resp.status_code == 503
     assert "putlab.marks.read_failed" in caplog.text
     assert "log unreadable" in caplog.text
-
-
-def test_an_explicit_today_does_not_pin_todays_grid_for_hours(client: TestClient) -> None:
-    today = dt.datetime.now(dt.UTC).date()
-    client.get("/api/putlab/marks", params={"symbol": "spy", "as_of": today.isoformat()})
-    expires, _ = marks_routes._CACHE[("spy", today)]
-    assert expires - time.monotonic() <= marks_routes._TTL_TODAY_S
 
 
 def test_a_corrupt_quote_table_is_a_503_not_a_crash(
@@ -281,14 +287,20 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     """The memo's clock, stepped by hand. The one test seam tied to the
     implementation: it names the clock the memo reads."""
     fake = _Clock()
-    monkeypatch.setattr(marks_routes, "time", fake)
+    for memo in (marks_routes._PINNED, marks_routes._TODAY):
+        monkeypatch.setattr(memo, "_clock", fake.monotonic)
     return fake
 
 
 @pytest.mark.parametrize(
     ("as_of", "ttl_s"),
-    [(AS_OF, 6 * 3600.0), (None, 1800.0), ("2999-01-01", 1800.0)],
-    ids=["past-pinned-6h", "today-30min", "future-30min"],
+    [
+        (AS_OF, 6 * 3600.0),
+        (None, 1800.0),
+        (dt.datetime.now(dt.UTC).date().isoformat(), 1800.0),
+        ("2999-01-01", 1800.0),
+    ],
+    ids=["past-pinned-6h", "today-30min", "explicit-today-30min", "future-30min"],
 )
 def test_an_entry_lives_exactly_its_ttl(
     client: TestClient, counting: _Counting, clock: _Clock, as_of: str | None, ttl_s: float
@@ -301,3 +313,18 @@ def test_an_entry_lives_exactly_its_ttl(
     clock.now += 1
     client.get(URL, params=params)
     assert len(counting.calls) == 2
+
+
+def test_today_is_whatever_the_api_clock_says(
+    client: TestClient, counting: _Counting, clock: _Clock
+) -> None:
+    # One clock (deps.get_now) decides both the default as_of and which TTL
+    # applies: moved to AS_OF, an absent as_of reads AS_OF on the 30-min TTL.
+    app.dependency_overrides[deps.get_now] = lambda: dt.datetime(2026, 1, 2, 12, tzinfo=dt.UTC)
+    try:
+        client.get(URL, params={"symbol": "spy"})
+        clock.now += 1800
+        client.get(URL, params={"symbol": "spy"})
+    finally:
+        app.dependency_overrides.pop(deps.get_now, None)
+    assert counting.calls == [("spy", dt.date(2026, 1, 2))] * 2
