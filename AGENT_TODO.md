@@ -17,8 +17,8 @@ the list is not a strict queue — a smaller, sharper item out of order beats
 a large one strictly in order.
 
 **While `docs/adr/0037`'s batches land, add no new cache and no new
-`get_lake_store` provider the old way.** A new cache is a `RefreshingMemo`
-from `api/memo.py`, and a new route takes its store from the one shared
+`get_lake_store` provider the old way.** A new cache is a bounded
+`RefreshingMemo` from `api/memo.py` (`max_entries` set), and a new route takes its store from the one shared
 provider: `putlab_routes.get_lake_store` today, `api/deps.py` once batch 1
 lands (the ADR's §Rollout). Those batches change test fixtures, so they
 are interactive PRs, not items for this backlog.
@@ -2898,7 +2898,9 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       that `put_roll.trailing_realized_vol` computes. Share one helper. The
       reviewer also named `research/vrp.py`, but that one is deliberately
       zero-mean (its docstring), so it is a different estimator and stays.
-- [ ] **One `as_of` default (#185):** `_resolve_as_of` is defined twice
+- [ ] **One `as_of` default (#185):** *Owned by `docs/adr/0037`
+      (`AsOfDep` in `api/deps.py`, batches 1, 2 and 4); do not pick it up
+      separately.* `_resolve_as_of` is defined twice
       (`putlab_routes.py`, `putlab_memory_routes.py`), and
       `coverage_routes.py`, `marks_routes.py` and `main.py` inline the same
       `as_of or now(UTC).date()`.
@@ -3610,7 +3612,10 @@ ever go down.
       doesn't pin any current ratchet value (`max-args=13`, `run_put_roll`
       and `_roll_model_cycles` sit there instead); still worth a parameter-
       object pass on its own merits if a future PR touches that module.
-- [ ] **`api/putlab_routes.py`** is 669 lines, the largest module in the repo.
+- [ ] **`api/putlab_routes.py`** — *superseded by `docs/adr/0037`, which is
+      the ADR this item asked for (the file is 1,634 lines as of
+      2026-12-16); its split is that ADR's batch 5. Do not pick it up
+      separately.* Original note: it was 669 lines, the largest module in the repo.
       Check whether it is still one thing before it becomes a god module; the
       flat `api/` layout is a documented deviation (`CLAUDE.md`) and splitting
       it needs `ARCHITECTURE.md` to agree, so this one may need an ADR.

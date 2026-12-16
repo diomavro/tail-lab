@@ -113,29 +113,30 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      only reader of the environment.
    - **`MemoryDep`, `FeedbackDep`, `QuarantineDep`:** the blob-backed stores,
      on the same pattern.
-   - **One clock, `utc_now()`,** returning `dt.datetime.now(dt.UTC)`, and
-     `ClockDep` over it. It is the only **wall or calendar** clock in `api/`:
+   - **One clock, `get_now()`,** returning `dt.datetime.now(dt.UTC)`, and
+     `NowDep` over it, which yields that datetime value (not a callable). It
+     is the only **wall or calendar** clock in `api/`:
      the ingest and Deribit `_utcnow` seams (the Deribit one also serves its
      status read, `deribit_routes.py:202`), marks' TTL choice, the daily
      warm's `now` default and the chain status's local `dt.date.today()` all
      become it. The
      `time.monotonic` clocks that measure TTLs and durations (`memo.py`,
      marks, ingest, putlab) are not calendar clocks and stay monotonic.
-   - **`AsOfDep`:** the single as-of resolution. An omitted `as_of` resolves
-     to `utc_now().date()`, which is exactly today's
+   - **`AsOfDep`:** the single as-of resolution, `as_of or now.date()` over
+     `NowDep`. An omitted `as_of` therefore resolves to exactly today's
      `dt.datetime.now(dt.UTC).date()`. Code outside a request (the daily
-     warm, which today calls `putlab_routes._resolve_as_of(None)`) takes the
-     clock as a parameter defaulting to `utc_now`, so a test hands it a fake
-     clock rather than patching a module global. `warm_leaderboard_daily`
-     and the `warm_leaderboard` it calls share **one** clock parameter: the
+     warm, which today calls `putlab_routes._resolve_as_of(None)`) takes a
+     `now` callable as a parameter defaulting to `get_now`, so a test hands
+     it a fake clock rather than patching a module global.
+     `warm_leaderboard_daily` and the `warm_leaderboard` it calls share
+     **one** `now` parameter: the
      daily loop's `now` is the clock each warm resolves its date from, so the
      loop's schedule and the warmed date cannot disagree.
    - **Two routes resolve `as_of` without `AsOfDep`,** because it does not
      arrive as their own query parameter: `portfolio` reads it from the
      request body, and the signal-test routes receive it inside their
-     `_SignalTestRequest` dependency. Both resolve it as
-     `as_of or clock().date()` with `ClockDep` directly, so they share the one
-     clock.
+     `_SignalTestRequest` dependency. Both take `NowDep` directly and resolve
+     `as_of or now.date()`, so they share the one clock.
    - **The clock tests move with it.** `tests/test_point_in_time_clock.py`
      rebinds `tail_lab.api.main.dt` to test the UTC default, and
      `tests/test_api_putlab.py` patches `putlab_routes._resolve_as_of` to test
@@ -143,8 +144,8 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      warm test fails loudly (`monkeypatch.setattr` refuses a missing name).
      The clock test is the dangerous one: it would **pass while testing
      nothing** for as long as `main` still imports `dt`. The batch that moves a resolution moves
-     its test onto the one clock (a dependency override for requests, the
-     clock parameter for the warm), and checks that the test fails when the
+     its test onto the one clock (a dependency override of `get_now` for
+     requests, the `now` parameter for the warm), and checks that the test fails when the
      resolution is broken.
    - **`AssetQuery`:** the ticker, checked against a pattern and lowercased
      before any route sees it. The pattern starts from the one
@@ -199,7 +200,7 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      removed only after **every** raise site its call can reach raises
      `DataNotKnown`. Removed any earlier, a "no data" case still raising a
      bare `LookupError` stops being a 404 and becomes a 500. For example,
-     `putlab_routes.py:1172` reaches `metric_screen.py:431`, which is held for
+     `putlab_routes.py:1172` reaches `metric_screen.py:432`, which is held for
      #214, and `putlab_memory_routes.py:92` wraps `regime_verdict`, also held
      for #214. Reachability is not worth tracing route by route, so the rule
      is simpler: **no translator or fallback is removed or narrowed until the
@@ -221,9 +222,9 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      is the only raise site they reach, so they narrow in batch 3.
 
 3. **One memo type.** Every cache in `api/` is a `RefreshingMemo` (`api/memo.py`).
-   - Where today's behaviour is a plain TTL, the memo is built with
-     `fresh_s == serve_stale_s` (call it `TtlMemo`), which serves nothing past
-     its TTL and keeps single flight. A memo has one TTL, so a cache with two
+   - Where today's behaviour is a plain TTL, the memo is a `RefreshingMemo`
+     built with `fresh_s == serve_stale_s`. That serves nothing past its TTL
+     and keeps single flight. There is no separate TTL type. A memo has one TTL, so a cache with two
      becomes two memos. A per-request cache must **not** quietly
      become stale-while-revalidate: that would break the "at most one ingest
      old" policy the hedge-overlay cache states.
@@ -298,10 +299,20 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
    90% floor and the look-ahead test rule. A log line built from a result
    becomes a method on the result (the hedge overlay's `log_event` call is 52
    lines, most of them comprehensions).
-   The option-chain **write** is not research and `api/` may not import
-   `ingestion`, so it moves to a module in `api/`, not into `research/`.
-   `code_sha` is stamped one way, through a dependency and one helper; the
-   wrapper response models stay, because the frontend mirrors them by hand.
+   Where each item lands:
+   - the backtest's benchmark, the roll schedule's per-leg reads, the coverage
+     analytics, the Book's reads and the Surface's dividend fallback each move
+     in a batch-6 step;
+   - `code_sha` is stamped one way, through one helper (batch 2 for the other
+     modules, batch 4 for `putlab_routes`). The wrapper response models
+     stay, because the frontend mirrors them by hand;
+   - **stays:** the memory route's `run_id` provenance. It assembles the
+     run's identity from snapshot ids the research result already carries,
+     which is stamping, the route's step 3, not research;
+   - **stays:** the option-chain write in `ingest_routes.py`. It is not
+     research, and `api/` may not import `ingestion`, so it cannot move to
+     `research/`. Moving it to another `api/` module would buy nothing, so
+     this ADR leaves it where it is.
 
 6. **Ruff `FAST` is switched on last**, once the signatures are rewritten, so
    it lands with zero findings. The `B008` ignore goes in the same change.
@@ -354,11 +365,16 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
 
 ### Rollout
 
-Each batch is one PR (batch 6 is four), built locally and pushed once.
+Each batch is one PR (batch 6 is five), built locally and pushed once.
 **Every batch is adversarially reviewed before it is pushed** (Dio,
 2026-12-16). Review cannot wait for the PR: a batch that touches no guarded
-path auto-merges and deploys as soon as CI is green (ADR 0016, 0025). A batch
-that touches a guarded path is merged by the session, after that review. **None is
+path auto-merges and deploys as soon as CI is green (ADR 0016, 0025).
+
+**A batch that touches a guarded path is merged by the session, after that
+review.** This is a stated exception to `docs/adr/0022` and to `CLAUDE.md`'s
+rule that guarded-path changes "need a human-merged PR". Dio granted it on
+2026-12-16, choosing "I merge after review" for this upgrade's guarded PRs.
+It covers ADR 0037's batches only; ADR 0022 is otherwise unchanged. **None is
 work for the weekly cleanup agent**: its rule is that `tests/` pass unchanged
 (ADR 0023), and every batch changes test fixtures. The order keeps clear of the
 agent PRs open on 2026-12-16: #212 (`putlab_routes.py` near the ranking's
@@ -373,33 +389,41 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
 
 0. **This ADR**, with the matching `ARCHITECTURE.md`, `CLAUDE.md` and
    `AGENT_TODO.md` corrections. Touches `docs/adr/` and `ARCHITECTURE.md`.
-1. **Pilot: `api/deps.py`, the memo registry and `marks_routes.py`.**
+1. **Pilot: `api/deps.py` and `marks_routes.py`.**
+   - `deps.py` brings `get_lake_store`, `get_settings`, `get_now`/`NowDep`,
+     `AsOfDep` and `AssetQuery`.
    - Marks moves from a fresh store per request to the shared one.
-   - Its cache keeps its two-TTL policy as **two `TtlMemo`s**: one at 30
-     minutes for `as_of` on or after today's UTC date (a new partition lands
-     at the 21:30 UTC sweep), one at 6 hours for a pinned past date. The
-     route picks the memo by the same `resolved >= today` test it uses now.
-     Each keeps `max_entries=32`.
+   - Its cache keeps its two-TTL policy as **two plain-TTL `RefreshingMemo`s**:
+     `_TODAY`, 30 minutes, `max_entries=8`, for `as_of` on or after today's
+     UTC date (a new partition lands at the 21:30 UTC sweep); and `_PINNED`,
+     6 hours, `max_entries=24`, for a pinned past date. That keeps the old
+     total bound of 32. The route picks the memo by the same
+     `resolved >= today` test it uses now.
    - Its global `_LOCK` serialises every marks compute today, across symbols.
-     A memo single-flights per key only, so the pilot keeps a marks-wide lock
-     around the compute. Letting two symbols' quote reads run at once on the
-     1 GB VM is a separate change that would need its own measurement.
-   - The other cached providers become aliases of the `deps.py` one (the same
-     function object), so one store serves the process and existing test
-     overrides keep working until their batch rewrites them.
+     A memo single-flights per key only, so a marks-wide `_BUILD_SLOT` lock
+     stays around the compute. Letting two symbols' quote reads run at once
+     on the 1 GB VM is a separate change that would need its own measurement.
+   - **No memo registry yet.** Until batch 4, marks' tests clear `_PINNED`
+     and `_TODAY` directly.
+   - **Every cached provider becomes the same function object as
+     `deps.get_lake_store`:** `putlab_routes.py:277`, `main.py:122` and
+     `ingest_routes.py:70`. So the process holds one store, and existing test
+     overrides on any of those names override them all until their batch
+     rewrites them.
    - The store-cache lock lands here, since this is the first batch that widens
      sharing.
    - Measure a marks request cold and warm, before and after, and put the
      figures in the PR.
    - It creates `api/deps.py`, so it updates `ARCHITECTURE.md`'s `api/`
      block, its "New API endpoint" row (whose store pointer becomes
-     `deps.get_lake_store`) and `CLAUDE.md`'s "partly aspirational" bullet
-     to match. Guarded.
+     `deps.get_lake_store`) and the `api/` bullet under `CLAUDE.md`'s "partly
+     aspirational" heading, to match. Guarded.
 2. **Deps everywhere outside `putlab_routes`:** `main`, `coverage`,
    `vol_surface`, `putlab_memory` (which ends the cold verdict recording),
-   `deribit`, `feedback`, `ingest`, and auth as a dependency.
+   `deribit`, `feedback`, `ingest`, and auth as a dependency. The
+   `code_sha` helper lands here for these modules.
    - The ingest and Deribit `_utcnow`s and the chain status's local
-     `dt.date.today()` become `utc_now`.
+     `dt.date.today()` become `get_now`.
    - The tests move to the one clock in the same PR:
      - the 7 `monkeypatch.setattr(deribit_routes, "_utcnow", ...)` in
        `tests/test_api_deribit_routes.py`;
@@ -419,16 +443,27 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
    translators and fallbacks stay. It waits for #212, or leaves the ranking
    route's stamp-and-log block alone.
    - The warm's clock moves here: `warm_leaderboard_daily`'s `now` default
-     and `warm_leaderboard`'s `_resolve_as_of(None)` become the one clock
-     parameter (Decision 1), and the midnight-crossing warm test passes a
-     fake clock instead of patching `_resolve_as_of`.
-   - The tests that change: the two hand-kept cache-clearing lists become
-     `reset_all()`; tests that drive a cache by `.get`/`[key] =` on a private
-     dict move to the memo's API; and
-     `test_the_plan_cache_starts_over_instead_of_growing_per_keystroke`
-     (`tests/test_api_putlab.py:1710`) pins the "starts over at 256"
-     behaviour that `max_entries` eviction replaces, so it is rewritten to
-     pin the bound instead.
+     and `warm_leaderboard`'s `_resolve_as_of(None)` become the one `now`
+     parameter, defaulting to `get_now` (Decision 1). The midnight-crossing
+     warm test passes a fake `now` instead of patching `_resolve_as_of`.
+   - **The memo registry and `reset_all()` land here**, covering `putlab_routes`'
+     memos and marks' two.
+   - Batch 2's `code_sha` helper takes over every `putlab_routes` stamp
+     (today three `model_copy(update=…)` sites and the wrapper models).
+   - The tests that change:
+     - the two hand-kept cache-clearing lists, and marks' direct clears,
+       become `reset_all()`;
+     - `test_accuracy_never_404s_even_with_nothing_to_report`
+       (`tests/test_api_putlab.py:1037`) sends `asset=nosuchticker`, 12
+       characters, which `AssetQuery` rejects with a 422. It switches to a
+       valid unknown ticker (`zzzz`) and keeps its guarantee: a 200 with
+       `applicability: unmeasured`. The pattern is not widened to fit it.
+     - tests that drive a cache by `.get`/`[key] =` on a private dict move
+       to the memo's API;
+     - `test_the_plan_cache_starts_over_instead_of_growing_per_keystroke`
+       (`tests/test_api_putlab.py:1710`) pins the "starts over at 256"
+       behaviour that `max_entries` eviction replaces, so it is rewritten to
+       pin the bound instead.
 5. **The split into `api/routers/`.** Verbatim moves only, with
    `ARCHITECTURE.md` updated in the same PR (guarded, so merged by the
    session after review). Do it on
@@ -436,13 +471,19 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
    `deribit_routes.py`, so it does not touch `pyproject.toml`. A PR that did
    move it would add `pyproject.toml` to its guarded paths and would have to
    keep ADR 0032's test meaningful.
+   - **No re-export shim.** The old module names go away, and every test
+     patch moves with the code it patches: `tests/test_api_putlab.py` has 32
+     `monkeypatch.setattr` calls on `putlab_routes` or its memos (an AST
+     count, as of 2026-12-17).
 6. **Orchestration into `research/`, one PR per step:**
    1. the coverage analytics first (in `marks`): calendar arithmetic over
       sessions it already reads through `load_ohlcv_series`, so the
       lowest-risk move, though it still gets a future-partition test;
    2. `tape` (the backtest's benchmark, with its look-ahead test);
    3. `blotter` (the roll schedule's per-leg reads);
-   4. `book` last.
+   4. `surface` (the Surface's dividend-fallback policy, with a
+      future-partition test);
+   5. `book` last.
 7. **The remainder, in this order, once #212, #214 and #216 are gone:**
    1. convert the last raise sites;
    2. add the check that `research/` and `lake/store.py` hold no bare
@@ -460,16 +501,17 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
    review.
 
 **While these batches land, no new cache and no new `get_lake_store` provider
-is added the old way.** A new cache is a `RefreshingMemo` (or `TtlMemo`;
-in the registry once batch 1 lands); a new route takes its store from the one shared provider
-(`putlab_routes.get_lake_store` until batch 1, then `api/deps.py`).
+is added the old way.** A new cache is a bounded `RefreshingMemo`
+(`max_entries` set; in the registry once batch 4 lands), and a new route takes
+its store from the one shared provider (`putlab_routes.get_lake_store` until
+batch 1, then `deps.get_lake_store`).
 
 ## Consequences
 
 - **One store per process** instead of three cached and three thrown away,
   which matters on a 1 GB VM, and the memory route stops reading cold.
-- **A bug reads as a bug.** A `KeyError` in `research/` becomes a logged 500
-  rather than a 404 that blames the data.
+- **A bug reads as a bug.** A `KeyError` that reaches a route becomes a
+  logged 500 rather than a 404 that blames the data (from batch 7).
 - **Tests get simpler.** One override key and one `reset_all()` replace the
   two hand-kept lists of private cache names, so a new cache is reset because
   it registered itself, not because someone remembered to add it.
@@ -477,7 +519,7 @@ in the registry once batch 1 lands); a new route takes its store from the one sh
   benchmark and the roll schedule's reads sit in `api/`, outside the rule and
   outside the 90% floor. Moving them is the riskiest part of the plan and the
   part that pays most.
-- **The cost is review time.** At least twelve PRs (batch 6 is four), most
+- **The cost is review time.** At least thirteen PRs (batch 6 is five), most
   of them changing tests, so none can be the cleanup agent's. Each is
   adversarially reviewed before its push. That review is the only reader the
   non-guarded ones get, because they auto-merge on green. Batches 0, 1, 5, 7
