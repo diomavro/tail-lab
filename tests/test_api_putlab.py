@@ -437,7 +437,7 @@ def test_startup_warms_the_opening_ranking_only_when_enabled(
 
     store = DeltaLakeStore(tmp_path)
     monkeypatch.setattr(main, "warm_leaderboard_daily", record)
-    monkeypatch.setattr(main, "putlab_lake_store", lambda: store)
+    monkeypatch.setattr(main, "get_lake_store", lambda: store)
     monkeypatch.setattr(main, "get_settings", lambda: Settings(warm_ranking=False))
     with TestClient(app):
         pass

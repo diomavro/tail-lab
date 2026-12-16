@@ -28,7 +28,7 @@ from typing import Any, Literal
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from tail_lab.api.deps import get_lake_store as _shared_lake_store
+from tail_lab.api.deps import get_lake_store as get_lake_store  # re-exported: coverage, vol_surface
 from tail_lab.api.memo import RefreshingMemo
 from tail_lab.api.schemas import (
     BookPlanResponse,
@@ -270,12 +270,6 @@ def _plan_outcome_fields(plan: Any) -> dict[str, object]:
 #: A plan amount past this is a typo or an overflow probe, not a plan; it is
 #: refused (422) before ``inf`` can reach the IRR solver.
 MAX_PLAN_AMOUNT = 1e9
-
-
-def get_lake_store() -> LakeStore:
-    # Overridden in tests via dependency_overrides (which bypasses this call).
-    # The process's one store (api/deps.py), shared with the Marks route.
-    return _shared_lake_store()
 
 
 def _resolve_as_of(as_of: dt.date | None) -> dt.date:

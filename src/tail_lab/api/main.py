@@ -10,7 +10,6 @@ import logging
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from functools import lru_cache
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -19,17 +18,16 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from tail_lab.api.coverage_routes import router as coverage_router
+from tail_lab.api.deps import get_lake_store
 from tail_lab.api.deribit_routes import router as deribit_router
 from tail_lab.api.feedback_routes import router as feedback_router
 from tail_lab.api.ingest_routes import router as ingest_router
 from tail_lab.api.marks_routes import router as marks_router
 from tail_lab.api.putlab_memory_routes import router as putlab_memory_router
-from tail_lab.api.putlab_routes import get_lake_store as putlab_lake_store
 from tail_lab.api.putlab_routes import router as putlab_router
 from tail_lab.api.putlab_routes import warm_leaderboard_daily
 from tail_lab.api.schemas import HealthResponse, VixStretchResponse
 from tail_lab.api.vol_surface_routes import router as vol_surface_router
-from tail_lab.config import get_lake_store as _get_configured_lake_store
 from tail_lab.config import get_settings
 from tail_lab.lake.store import LakeStore
 from tail_lab.observability import configure_logging, log_event
@@ -51,10 +49,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     warm = get_settings().warm_ranking
     log_event(logger, "api.startup", warm_ranking=warm)
     if warm:
-        # The routes' own (cached) store, so the warm screen fills the read
-        # cache the requests and refreshes will use.
+        # The process's one store (api/deps.py), so the warm screen fills the
+        # read cache the requests and refreshes will use.
         try:
-            store = putlab_lake_store()
+            store = get_lake_store()
             threading.Thread(target=warm_leaderboard_daily, args=(store,), daemon=True).start()
         except (ValueError, RuntimeError):
             # A misconfigured lake (config raises ValueError) or a thread that
@@ -116,11 +114,6 @@ async def security_headers(
     if cache is not None:
         response.headers["Cache-Control"] = cache
     return response
-
-
-@lru_cache(maxsize=1)
-def get_lake_store() -> LakeStore:
-    return _get_configured_lake_store()
 
 
 @app.get("/api/health")

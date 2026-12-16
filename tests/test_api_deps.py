@@ -13,7 +13,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tail_lab.api import deps, marks_routes, putlab_routes
+from tail_lab.api import deps, ingest_routes, marks_routes, putlab_routes
+from tail_lab.api import main as api_main
 from tail_lab.api.deps import AsOfDep, AssetQuery, SettingsDep
 from tail_lab.api.main import app
 from tail_lab.lake.store import DeltaLakeStore, LakeStore
@@ -154,3 +155,45 @@ def test_settings_are_read_fresh_on_every_request(monkeypatch: pytest.MonkeyPatc
     assert client.get("/probe/settings").json() == {"lake_root": "/first"}
     monkeypatch.setenv("TAIL_LAB_LAKE_ROOT", "/second")
     assert client.get("/probe/settings").json() == {"lake_root": "/second"}
+
+
+# ---- one provider, so one override reaches every router ---------------------
+
+
+def test_every_cached_store_provider_is_the_deps_one() -> None:
+    # Overrides key on the function object: one object means one store per
+    # process, and a test overriding any of these names overrides them all.
+    assert putlab_routes.get_lake_store is deps.get_lake_store
+    assert api_main.get_lake_store is deps.get_lake_store
+    assert ingest_routes.get_lake_store is deps.get_lake_store
+
+
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [
+        ("/api/putlab/marks", {"symbol": "spy", "as_of": "2026-01-02"}),
+        ("/api/putlab/regimes", {"as_of": "2026-01-02"}),
+        ("/api/ingest/option-chain/status", {}),
+        ("/api/vix/stretch", {"as_of": "2026-01-02"}),
+    ],
+    ids=["marks", "putlab", "ingest", "main"],
+)
+def test_one_override_reaches_every_router(
+    tmp_path: Path, path: str, params: dict[str, str]
+) -> None:
+    served: list[LakeStore] = []
+    empty = DeltaLakeStore(tmp_path)
+
+    def counting() -> LakeStore:
+        served.append(empty)
+        return empty
+
+    marks_routes._PINNED.clear()
+    app.dependency_overrides[putlab_routes.get_lake_store] = counting
+    try:
+        resp = TestClient(app, raise_server_exceptions=False).get(path, params=params)
+    finally:
+        app.dependency_overrides.pop(putlab_routes.get_lake_store, None)
+        marks_routes._PINNED.clear()
+    assert served == [empty]  # the route asked for its store through the override
+    assert resp.status_code < 500
