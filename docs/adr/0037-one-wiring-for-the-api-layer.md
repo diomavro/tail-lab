@@ -35,11 +35,19 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
   `putlab_memory_routes.py:56`) and so throw the store's caches away; the
   comment at `coverage_routes.py:66-68` measured that at 3.9–5.1 s per request
   on Tigris. `POST /api/putlab/memory/record` still pays it.
-- **The point-in-time clock is resolved by hand in eight places.**
-  `as_of or dt.datetime.now(dt.UTC).date()` is written out in six route
-  modules (`putlab_routes`, `putlab_memory_routes`, `main`, `marks_routes`,
-  `coverage_routes`, `vol_surface_routes`), and `ingest_routes` and
-  `deribit_routes` each define their own `_utcnow`. This is the clock ADR 0009 governs.
+- **The wall clock is read by hand in ten places.** These are the clock
+  ADR 0009 governs:
+  - `as_of or dt.datetime.now(dt.UTC).date()` is written out in six route
+    modules (`putlab_routes`, `putlab_memory_routes`, `main`, `marks_routes`,
+    `coverage_routes`, `vol_surface_routes`);
+  - `ingest_routes` and `deribit_routes` each define their own `_utcnow`;
+  - `marks_routes.py:89` reads today's UTC date again to choose a TTL;
+  - `ingest_routes.py:280` reads `dt.date.today()`, which is the **local**
+    date, for the option-chain status's `stale_days`. Every other reader is
+    UTC, so this is a latent defect: on a host whose zone is not UTC the
+    count is off by a day for part of each day. Its test,
+    `tests/test_api_ingest.py:241`, asserts against `dt.date.today()` too, so
+    it cannot see the difference.
 - **Settings and auth are not injected.** `config.get_settings()` builds a new
   `Settings()` at each of its 22 call sites, so a test can change them only by
   patching a module global. `auth.require_bearer_token` is called directly, so
@@ -102,19 +110,30 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
    - **`MemoryDep`, `FeedbackDep`, `QuarantineDep`:** the blob-backed stores,
      on the same pattern.
    - **One clock, `utc_now()`,** returning `dt.datetime.now(dt.UTC)`, and
-     `ClockDep` over it. It is the only clock in `api/`: the ingest and
-     Deribit write routes' `_utcnow` seams become it.
+     `ClockDep` over it. It is the only **wall or calendar** clock in `api/`:
+     the ingest and Deribit write routes' `_utcnow` seams, marks' TTL choice
+     and the chain status's local `dt.date.today()` all become it. The
+     `time.monotonic` clocks that measure TTLs and durations (`memo.py`,
+     marks, ingest, putlab) are not calendar clocks and stay monotonic.
    - **`AsOfDep`:** the single as-of resolution. An omitted `as_of` resolves
      to `utc_now().date()`, which is exactly today's
      `dt.datetime.now(dt.UTC).date()`. Code outside a request (the daily
      warm, which today calls `putlab_routes._resolve_as_of(None)`) takes the
      clock as a parameter defaulting to `utc_now`, so a test hands it a fake
      clock rather than patching a module global.
+   - **Two routes resolve `as_of` without `AsOfDep`,** because it does not
+     arrive as their own query parameter: `portfolio` reads it from the
+     request body, and the signal-test routes receive it inside their
+     `_SignalTestRequest` dependency. Both resolve it as
+     `as_of or clock().date()` with `ClockDep` directly, so they share the one
+     clock.
    - **The clock tests move with it.** `tests/test_point_in_time_clock.py`
      rebinds `tail_lab.api.main.dt` to test the UTC default, and
      `tests/test_api_putlab.py` patches `putlab_routes._resolve_as_of` to test
-     the warm across midnight. Once the resolution leaves those modules, both
-     would pass while testing nothing. The batch that moves a resolution moves
+     the warm across midnight. Once the resolution leaves those modules, the
+     warm test fails loudly (`monkeypatch.setattr` refuses a missing name).
+     The clock test is the dangerous one: it would **pass while testing
+     nothing** for as long as `main` still imports `dt`. The batch that moves a resolution moves
      its test onto the one clock (a dependency override for requests, the
      clock parameter for the warm), and checks that the test fails when the
      resolution is broken.
@@ -129,7 +148,7 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      unset, 401 when wrong, constant-time compare, fresh read) is unchanged.
 
 2. **`DataNotKnown(LookupError)` is what "not known as of this date" means.**
-   - It is defined in `lake/store.py`, beside `BronzeSnapshotMissing`.
+   - `DataNotKnown` is defined in `lake/store.py`, beside `BronzeSnapshotMissing`.
      `lake/` must subclass it and may import only `contracts/`, and every
      reader of it (`research/`, `api/`) sits above `lake/`.
    - `BronzeSnapshotMissing`, `OverlayDataMissing` and `NoCreditHistory`
@@ -143,20 +162,56 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      a `DataNotKnown`. The two readers that catch it today
      (`FeedbackStore.resolve` via the route, and `HypothesisMemory.lookup`,
      which returns `None`) narrow to `BlobNotFound` in the same change.
+   - **The store never raises a bare `KeyError`.** Today the codebase holds
+     two stances on a missing bronze column. `lake/store.py:72` calls it "not
+     a fault but an absence (`LookupError`/`KeyError`)", and
+     `research/accuracy.py:482, 579` catch `(LookupError, KeyError)` as
+     absence. Five other modules treat it as a store bug: `dividends.py`,
+     `contribution_plan.py`, `hedge_overlay.py`, `index_leg.py` and
+     `model_plan.py` each re-raise `KeyError` ahead of their
+     `except LookupError` handler, so that it cannot become a silent q = 0, a
+     missing input or a "data missing" error. `read_bronze_column(s)_as_of` raise `KeyError`
+     (`store.py:524, 606`).
+   - **The decision follows the five.** A requested column that a dataset's
+     snapshot lacks is a broken contract between code and data, not "not
+     known as of", because no later date makes it known. The store raises a
+     named `MissingColumn` error for it, defined in `lake/store.py`. It is
+     **not** a `LookupError` subclass, so no translator or fallback can
+     swallow it, and it surfaces as a logged 500. After that, any `KeyError`
+     that escapes the store is a bug.
+   - Batch 3 makes the store change and rewrites the `store.py:72` comment
+     in the same PR. From then on `accuracy.py`'s `(LookupError, KeyError)`
+     no longer catches a missing column. That is one behaviour change, stated
+     here: `accuracy` on a quote table missing `quote_date` becomes a 500
+     instead of "priced from model".
+   - Batch 7, under the rule below, narrows those two `accuracy.py` catches
+     to `DataNotKnown` and deletes the five `except KeyError: raise` guards,
+     which become dead once their `except LookupError` fallbacks narrow.
    - Handlers are registered once, on the app: `DataNotKnown` → 404,
      `UnreachableDeltaError` → 422, and a named error replacing the portfolio
-     route's bare `except ValueError` → 422. The route-level `except` blocks
-     that only translate those go away.
+     route's bare `except ValueError` → 422.
+   - **Translators go last.** A route-level `except LookupError` → 404 may be
+     removed only after **every** raise site its call can reach raises
+     `DataNotKnown`. Removed any earlier, a "no data" case still raising a
+     bare `LookupError` stops being a 404 and becomes a 500. For example,
+     `putlab_routes.py:1172` reaches `metric_screen.py:431`, which is held for
+     #214, and `putlab_memory_routes.py:92` wraps `regime_verdict`, also held
+     for #214. Reachability is not worth tracing route by route, so the rule
+     is simpler: **no translator or fallback is removed or narrowed until the
+     repo-wide check that `research/` and `lake/store.py` hold no bare
+     `raise LookupError` is in place and green** (batch 7). Until then the
+     translators stay, and the `DataNotKnown` handler sits behind them doing
+     nothing.
    - **No handler is ever registered for bare `LookupError`, or for bare
      `ValueError`.** Either would turn a stray `KeyError` or `ValueError`
      anywhere in the app into a 404 or 422, which is the defect this decision
      removes. A bug is a 500 with a logged traceback.
-   - The 12 fallback clauses narrow to `except DataNotKnown`, each in the
-     batch that touches its module. A `KeyError` then propagates instead of
-     becoming a `None` or an `"unknown"` snapshot id. `_cached_replications`
-     names `KeyError` explicitly in `(LookupError, KeyError)`; it loses it.
-     A fallback whose research call still raises a bare `LookupError` cannot
-     narrow until that raise site is converted, so conversion comes first.
+   - The 12 fallback clauses narrow to `except DataNotKnown` under the same
+     rule, in batch 7. A `KeyError` then propagates instead of becoming a
+     `None` or an `"unknown"` snapshot id. `_cached_replications` names
+     `KeyError` explicitly in `(LookupError, KeyError)`; it loses it. The
+     `BlobNotFound` readers are the one exception: `read_json` is the only
+     raise site they reach, so they narrow in batch 3.
 
 3. **One memo type.** Every cache in `api/` is a `RefreshingMemo` (`api/memo.py`).
    - Where today's behaviour is a plain TTL, the memo is built with
@@ -171,11 +226,14 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      accounts for (its value type and `_plan_cache_get`'s return) and both
      `type: ignore`s; the third `Any`, `_plan_outcome_fields(plan: Any)`,
      is typed as the union of the two plan results in the same change.
-   - A module-level registry records every memo, and one `reset_all()` is what
-     tests call. No test reaches a cache by its private name.
-   - Research-level memos keyed on `(store.location, snapshot_id)`
-     (`dividends.py`, `quote_fills.py`) are already point-in-time safe and
-     stay where they are.
+   - A module-level registry records every **`api/`** memo, and one
+     `reset_all()` is what tests call for them. No test reaches an `api/`
+     cache by its private name.
+   - The registry deliberately does **not** cover the research-level memos
+     keyed on `(store.location, snapshot_id)` (`dividends.py`,
+     `quote_fills.py`). They are already point-in-time safe, `research/`
+     cannot import `api/`, and the tests that clear them by private name keep
+     doing so. Folding them in would be a separate change.
 
 4. **Read routers by surface, under `api/routers/`.** Each is an
    `APIRouter(prefix=..., tags=[...])` named with a word from ADR 0021 §3's
@@ -188,9 +246,14 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
    - `bake_off`: `metric-screen` and both `signal-test` routes;
    - `tape`: `backtest`, `sweep`, `accuracy`, `cadence`, `strike-preview`
      and `data-quality`, the reads behind the strategy tape;
-   - `regime`: `regimes` and `regime-verdict`;
-   - `surface`: the Surface, `vol-surface` and `coverage`;
-   - `marks`: `marks` (today `marks_routes.py`);
+   - `regime`: `regimes`, `regime-verdict` and `/api/vix/stretch` (today in
+     `main.py`; `RegimeView.tsx` reads it);
+   - `surface`: the Surface and `vol-surface`;
+   - `marks`: `marks` (today `marks_routes.py`) and the per-name `coverage`
+     grid (today `coverage_routes.py`). Its only reader, `NameCoverage.tsx`,
+     draws it with the Marks tab's `MarksChart`. It is rendered on the
+     Workspace view, though, so batch 5 may place it in `tape` on that
+     evidence;
    - `blotter`: both `roll-schedule` routes, the order-intent output ADR 0021
      §2 lists under Execution;
    - `book`: `hedge-overlay`, both `book-plan` routes and `portfolio`;
@@ -207,6 +270,9 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
    `tests/test_api_deribit_routes.py::test_only_the_write_path_imports_the_deribit_contract`
    and in `pyproject.toml`'s import-linter `ignore_imports`. A rename would
    need both changed, and `pyproject.toml` is a guarded path.
+
+   `/api/health` stays in `main.py`: it is the platform's liveness probe, not
+   a surface.
 
    **No URL changes**, so the frontend client and the e2e fixtures are
    untouched. **Logger names do not change either** (`tail_lab.api.putlab`,
@@ -281,16 +347,25 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
 
 ### Rollout
 
-Each batch is one PR (batch 6 is four), built and reviewed locally
-and pushed once. **None is
+Each batch is one PR (batch 6 is four), built locally and pushed once.
+**Every batch is adversarially reviewed before it is pushed** (Dio,
+2026-12-16). Review cannot wait for the PR: a batch that touches no guarded
+path auto-merges and deploys as soon as CI is green (ADR 0016, 0025). A batch
+that touches a guarded path is merged by the session, after that review. **None is
 work for the weekly cleanup agent**: its rule is that `tests/` pass unchanged
 (ADR 0023), and every batch changes test fixtures. The order keeps clear of the
 agent PRs open on 2026-12-16: #212 (`putlab_routes.py` near the ranking's
 `code_sha` stamp, `ranking.py`, `strike_preview.py`), #214 (`metric_screen.py`,
 `regime_verdict.py`) and #216 (`vrp.py`).
 
+The docs change with the code. `ARCHITECTURE.md` and `CLAUDE.md` describe
+`api/deps.py`, `api/routers/` and the price loaders' home as not existing yet,
+so the batch that creates each one updates both files in the same PR, as the
+repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
+**Guarded batches: 0, 1, 5, 7 and 8.**
+
 0. **This ADR**, with the matching `ARCHITECTURE.md`, `CLAUDE.md` and
-   `AGENT_TODO.md` corrections. Guarded paths, so Dio merges.
+   `AGENT_TODO.md` corrections. Touches `docs/adr/` and `ARCHITECTURE.md`.
 1. **Pilot: `api/deps.py`, the memo registry and `marks_routes.py`.**
    - Marks moves from a fresh store per request to the shared one.
    - Its cache keeps its two-TTL policy as **two `TtlMemo`s**: one at 30
@@ -309,18 +384,33 @@ agent PRs open on 2026-12-16: #212 (`putlab_routes.py` near the ranking's
      sharing.
    - Measure a marks request cold and warm, before and after, and put the
      figures in the PR.
+   - It creates `api/deps.py`, so it updates `ARCHITECTURE.md`'s `api/`
+     block and `CLAUDE.md`'s "partly aspirational" bullet to match. Guarded.
 2. **Deps everywhere outside `putlab_routes`:** `main`, `coverage`,
    `vol_surface`, `putlab_memory` (which ends the cold verdict recording),
-   `deribit`, `feedback`, `ingest`, and auth as a dependency. The ingest and
-   Deribit `_utcnow`s become `utc_now`, and `test_point_in_time_clock.py`
-   moves to override it (Decision 1).
-3. **`DataNotKnown` and the handlers.** Convert raise sites only in research
-   files no open PR touches; `ranking.py`, `strike_preview.py`,
-   `metric_screen.py`, `regime_verdict.py` and `vrp.py` wait for #212, #214
-   and #216 to land or close. Remove the translating `except` blocks outside
-   `putlab_routes`.
-4. **`putlab_routes` in place:** deps, memos and handlers, before any split.
-   It waits for #212, or leaves the ranking route's stamp-and-log block alone.
+   `deribit`, `feedback`, `ingest`, and auth as a dependency.
+   - The ingest and Deribit `_utcnow`s and the chain status's local
+     `dt.date.today()` become `utc_now`.
+   - The tests move to the one clock in the same PR:
+     - the 7 `monkeypatch.setattr(deribit_routes, "_utcnow", ...)` in
+       `tests/test_api_deribit_routes.py`;
+     - the 2 string-path patches of `tail_lab.api.ingest_routes._utcnow`
+       (`tests/test_api_ingest.py:506, 834`);
+     - `tests/test_api_ingest.py:241`, which must assert against the UTC
+       date;
+     - `tests/test_point_in_time_clock.py` (Decision 1).
+3. **`DataNotKnown`, `MissingColumn`, `BlobNotFound` and the handlers.**
+   - Register the handlers and convert raise sites only in files no open PR
+     touches. `ranking.py`, `strike_preview.py`, `metric_screen.py`,
+     `regime_verdict.py` and `vrp.py` wait for #212, #214 and #216 to land or
+     close.
+   - Make the store's `MissingColumn` change and rewrite its `store.py:72`
+     comment (Decision 2).
+   - **Remove no translator and narrow no fallback**, except the
+     `BlobNotFound` readers.
+4. **`putlab_routes` in place:** deps and memos, before any split. Its
+   translators and fallbacks stay. It waits for #212, or leaves the ranking
+   route's stamp-and-log block alone.
 5. **The split into `api/routers/`.** Verbatim moves only, with
    `ARCHITECTURE.md` updated in the same PR (guarded, so Dio merges). Do it on
    a day when no agent PR touches `putlab_routes.py`. It does not touch
@@ -328,16 +418,24 @@ agent PRs open on 2026-12-16: #212 (`putlab_routes.py` near the ranking's
    move it would add `pyproject.toml` to its guarded paths and would have to
    keep ADR 0032's test meaningful.
 6. **Orchestration into `research/`, one PR per step:**
-   1. `surface` first, starting with the coverage analytics: calendar
-      arithmetic over sessions it already reads through `load_ohlcv_series`,
-      so the lowest-risk move, though it still gets a future-partition test;
+   1. the coverage analytics first (in `marks`): calendar arithmetic over
+      sessions it already reads through `load_ohlcv_series`, so the
+      lowest-risk move, though it still gets a future-partition test;
    2. `tape` (the backtest's benchmark, with its look-ahead test);
    3. `blotter` (the roll schedule's per-leg reads);
    4. `book` last.
-7. **The remainder:** move the price loaders out of `put_roll.py` once #212,
-   #214 and #216 are gone (their files import them); convert the last raise
-   sites; narrow the internal fallbacks; and add a check that `research/`
-   holds no bare `raise LookupError`.
+7. **The remainder, in this order, once #212, #214 and #216 are gone:**
+   1. convert the last raise sites;
+   2. add the check that `research/` and `lake/store.py` hold no bare
+      `raise LookupError`;
+   3. only then remove every translating `except` and narrow every fallback,
+      including `accuracy.py`'s two and the five `except KeyError: raise`
+      guards;
+   4. move the price loaders out of `put_roll.py`. Their files import them,
+      which is why this waits. The move updates `ARCHITECTURE.md`'s
+      `put_roll.py` entry, so the batch is guarded.
+
+   Steps 1–3 may be their own PR if the loader move is large.
 8. **Ruff `FAST` on, `B008` ignore off**, with the one `B008` in
    `tests/test_research_backtest_signal_test.py` fixed in the same PR.
    `pyproject.toml` is guarded, so Dio merges.
@@ -360,10 +458,11 @@ in the registry once batch 1 lands); a new route takes its store from the one sh
   benchmark and the roll schedule's reads sit in `api/`, outside the rule and
   outside the 90% floor. Moving them is the riskiest part of the plan and the
   part that pays most.
-- **The cost is review time.** Twelve PRs (batch 6 is four), most of them
-  changing tests, each read by a human because none can be the cleanup
-  agent's. Batches 0, 5 and 8 touch
-  guarded paths.
+- **The cost is review time.** At least twelve PRs (batch 6 is four), most
+  of them changing tests, so none can be the cleanup agent's. Each is
+  adversarially reviewed before its push. That review is the only reader the
+  non-guarded ones get, because they auto-merge on green. Batches 0, 1, 5, 7
+  and 8 touch guarded paths and are merged by the session after review.
 
 ### Rejected
 
