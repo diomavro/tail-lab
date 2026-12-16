@@ -35,13 +35,17 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
   `putlab_memory_routes.py:56`) and so throw the store's caches away; the
   comment at `coverage_routes.py:66-68` measured that at 3.9–5.1 s per request
   on Tigris. `POST /api/putlab/memory/record` still pays it.
-- **The wall clock is read by hand in ten places.** These are the clock
+- **The wall clock is read by hand in eleven places.** These are the clock
   ADR 0009 governs:
   - `as_of or dt.datetime.now(dt.UTC).date()` is written out in six route
     modules (`putlab_routes`, `putlab_memory_routes`, `main`, `marks_routes`,
     `coverage_routes`, `vol_surface_routes`);
   - `ingest_routes` and `deribit_routes` each define their own `_utcnow`;
   - `marks_routes.py:89` reads today's UTC date again to choose a TTL;
+  - `warm_leaderboard_daily` defaults its `now` parameter to
+    `lambda: dt.datetime.now(dt.UTC)` (`putlab_routes.py:839`), while the
+    `warm_leaderboard` it calls reads the date again through
+    `_resolve_as_of(None)`;
   - `ingest_routes.py:280` reads `dt.date.today()`, which is the **local**
     date, for the option-chain status's `stale_days`. Every other reader is
     UTC, so this is a latent defect: on a host whose zone is not UTC the
@@ -111,8 +115,10 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      on the same pattern.
    - **One clock, `utc_now()`,** returning `dt.datetime.now(dt.UTC)`, and
      `ClockDep` over it. It is the only **wall or calendar** clock in `api/`:
-     the ingest and Deribit write routes' `_utcnow` seams, marks' TTL choice
-     and the chain status's local `dt.date.today()` all become it. The
+     the ingest and Deribit `_utcnow` seams (the Deribit one also serves its
+     status read, `deribit_routes.py:202`), marks' TTL choice, the daily
+     warm's `now` default and the chain status's local `dt.date.today()` all
+     become it. The
      `time.monotonic` clocks that measure TTLs and durations (`memo.py`,
      marks, ingest, putlab) are not calendar clocks and stay monotonic.
    - **`AsOfDep`:** the single as-of resolution. An omitted `as_of` resolves
@@ -120,7 +126,10 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      `dt.datetime.now(dt.UTC).date()`. Code outside a request (the daily
      warm, which today calls `putlab_routes._resolve_as_of(None)`) takes the
      clock as a parameter defaulting to `utc_now`, so a test hands it a fake
-     clock rather than patching a module global.
+     clock rather than patching a module global. `warm_leaderboard_daily`
+     and the `warm_leaderboard` it calls share **one** clock parameter: the
+     daily loop's `now` is the clock each warm resolves its date from, so the
+     loop's schedule and the warmed date cannot disagree.
    - **Two routes resolve `as_of` without `AsOfDep`,** because it does not
      arrive as their own query parameter: `portfolio` reads it from the
      request body, and the signal-test routes receive it inside their
@@ -162,31 +171,27 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      a `DataNotKnown`. The two readers that catch it today
      (`FeedbackStore.resolve` via the route, and `HypothesisMemory.lookup`,
      which returns `None`) narrow to `BlobNotFound` in the same change.
-   - **The store never raises a bare `KeyError`.** Today the codebase holds
-     two stances on a missing bronze column. `lake/store.py:72` calls it "not
-     a fault but an absence (`LookupError`/`KeyError`)", and
-     `research/accuracy.py:482, 579` catch `(LookupError, KeyError)` as
-     absence. Five other modules treat it as a store bug: `dividends.py`,
-     `contribution_plan.py`, `hedge_overlay.py`, `index_leg.py` and
-     `model_plan.py` each re-raise `KeyError` ahead of their
-     `except LookupError` handler, so that it cannot become a silent q = 0, a
-     missing input or a "data missing" error. `read_bronze_column(s)_as_of` raise `KeyError`
-     (`store.py:524, 606`).
-   - **The decision follows the five.** A requested column that a dataset's
-     snapshot lacks is a broken contract between code and data, not "not
-     known as of", because no later date makes it known. The store raises a
-     named `MissingColumn` error for it, defined in `lake/store.py`. It is
-     **not** a `LookupError` subclass, so no translator or fallback can
-     swallow it, and it surfaces as a logged 500. After that, any `KeyError`
-     that escapes the store is a bug.
-   - Batch 3 makes the store change and rewrites the `store.py:72` comment
-     in the same PR. From then on `accuracy.py`'s `(LookupError, KeyError)`
-     no longer catches a missing column. That is one behaviour change, stated
-     here: `accuracy` on a quote table missing `quote_date` becomes a 500
-     instead of "priced from model".
-   - Batch 7, under the rule below, narrows those two `accuracy.py` catches
-     to `DataNotKnown` and deletes the five `except KeyError: raise` guards,
-     which become dead once their `except LookupError` fallbacks narrow.
+   - **A missing column is unchanged, and out of scope.** The store raises
+     `KeyError` when a requested column is absent, which `lake/store.py:72`
+     calls "not a fault but an absence (`LookupError`/`KeyError`)". It does so
+     from `_scan_history` (`store.py:524`, reached by
+     `read_bronze_history_as_of`) and from `read_bronze_columns_as_of`
+     (`:606`), and pandas raises it on the warm-cache path (`:597`). The
+     research-level fallbacks that rely on this stay as they are. Several are
+     graceful on purpose: `quote_coverage.py:301`, `accuracy.py:482` and
+     `:575-585`, and the per-name `try` blocks at `metric_screen.py:345` and
+     `portfolio.py:206`, which a missing dividend column reaches through
+     `dividends.py:155`.
+   - **The open tension is a future decision.** Five modules take the
+     opposite view: `dividends.py`, `contribution_plan.py`,
+     `hedge_overlay.py`, `index_leg.py` and `model_plan.py` re-raise
+     `KeyError` ahead of their `except LookupError` handler as "a store bug,
+     not an absent snapshot". Which view is right is not this ADR's
+     question; this upgrade does not need it settled.
+   - **One consequence is declared here.** Once batch 7 removes the route
+     translators, a `KeyError` (a missing column) that reaches a route
+     surfaces as a 500, not a 404. Schema drift in bronze is a contract
+     violation, so 500 is the right answer.
    - Handlers are registered once, on the app: `DataNotKnown` → 404,
      `UnreachableDeltaError` → 422, and a named error replacing the portfolio
      route's bare `except ValueError` → 422.
@@ -206,12 +211,14 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
      `ValueError`.** Either would turn a stray `KeyError` or `ValueError`
      anywhere in the app into a 404 or 422, which is the defect this decision
      removes. A bug is a 500 with a logged traceback.
-   - The 12 fallback clauses narrow to `except DataNotKnown` under the same
-     rule, in batch 7. A `KeyError` then propagates instead of becoming a
-     `None` or an `"unknown"` snapshot id. `_cached_replications` names
-     `KeyError` explicitly in `(LookupError, KeyError)`; it loses it. The
-     `BlobNotFound` readers are the one exception: `read_json` is the only
-     raise site they reach, so they narrow in batch 3.
+   - The 12 fallback clauses in `api/` narrow from `except LookupError` to
+     `except DataNotKnown` under the same rule, in batch 7, so an
+     `IndexError` or a stray `KeyError` stops becoming a `None` or an
+     `"unknown"` snapshot id. A fallback that names `KeyError` explicitly
+     (`_cached_replications`' `(LookupError, KeyError)`) is handling the
+     store's missing-column absence on purpose and keeps that name. The
+     `BlobNotFound` readers are the one exception to the timing: `read_json`
+     is the only raise site they reach, so they narrow in batch 3.
 
 3. **One memo type.** Every cache in `api/` is a `RefreshingMemo` (`api/memo.py`).
    - Where today's behaviour is a plain TTL, the memo is built with
@@ -385,7 +392,9 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
    - Measure a marks request cold and warm, before and after, and put the
      figures in the PR.
    - It creates `api/deps.py`, so it updates `ARCHITECTURE.md`'s `api/`
-     block and `CLAUDE.md`'s "partly aspirational" bullet to match. Guarded.
+     block, its "New API endpoint" row (whose store pointer becomes
+     `deps.get_lake_store`) and `CLAUDE.md`'s "partly aspirational" bullet
+     to match. Guarded.
 2. **Deps everywhere outside `putlab_routes`:** `main`, `coverage`,
    `vol_surface`, `putlab_memory` (which ends the cold verdict recording),
    `deribit`, `feedback`, `ingest`, and auth as a dependency.
@@ -399,20 +408,30 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
      - `tests/test_api_ingest.py:241`, which must assert against the UTC
        date;
      - `tests/test_point_in_time_clock.py` (Decision 1).
-3. **`DataNotKnown`, `MissingColumn`, `BlobNotFound` and the handlers.**
+3. **`DataNotKnown`, `BlobNotFound` and the handlers.**
    - Register the handlers and convert raise sites only in files no open PR
      touches. `ranking.py`, `strike_preview.py`, `metric_screen.py`,
      `regime_verdict.py` and `vrp.py` wait for #212, #214 and #216 to land or
      close.
-   - Make the store's `MissingColumn` change and rewrite its `store.py:72`
-     comment (Decision 2).
    - **Remove no translator and narrow no fallback**, except the
      `BlobNotFound` readers.
 4. **`putlab_routes` in place:** deps and memos, before any split. Its
    translators and fallbacks stay. It waits for #212, or leaves the ranking
    route's stamp-and-log block alone.
+   - The warm's clock moves here: `warm_leaderboard_daily`'s `now` default
+     and `warm_leaderboard`'s `_resolve_as_of(None)` become the one clock
+     parameter (Decision 1), and the midnight-crossing warm test passes a
+     fake clock instead of patching `_resolve_as_of`.
+   - The tests that change: the two hand-kept cache-clearing lists become
+     `reset_all()`; tests that drive a cache by `.get`/`[key] =` on a private
+     dict move to the memo's API; and
+     `test_the_plan_cache_starts_over_instead_of_growing_per_keystroke`
+     (`tests/test_api_putlab.py:1710`) pins the "starts over at 256"
+     behaviour that `max_entries` eviction replaces, so it is rewritten to
+     pin the bound instead.
 5. **The split into `api/routers/`.** Verbatim moves only, with
-   `ARCHITECTURE.md` updated in the same PR (guarded, so Dio merges). Do it on
+   `ARCHITECTURE.md` updated in the same PR (guarded, so merged by the
+   session after review). Do it on
    a day when no agent PR touches `putlab_routes.py`. It does not touch
    `deribit_routes.py`, so it does not touch `pyproject.toml`. A PR that did
    move it would add `pyproject.toml` to its guarded paths and would have to
@@ -428,9 +447,8 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
    1. convert the last raise sites;
    2. add the check that `research/` and `lake/store.py` hold no bare
       `raise LookupError`;
-   3. only then remove every translating `except` and narrow every fallback,
-      including `accuracy.py`'s two and the five `except KeyError: raise`
-      guards;
+   3. only then remove every translating `except` and narrow the `api/`
+      fallbacks (Decision 2); research-level fallbacks are untouched;
    4. move the price loaders out of `put_roll.py`. Their files import them,
       which is why this waits. The move updates `ARCHITECTURE.md`'s
       `put_roll.py` entry, so the batch is guarded.
@@ -438,7 +456,8 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
    Steps 1–3 may be their own PR if the loader move is large.
 8. **Ruff `FAST` on, `B008` ignore off**, with the one `B008` in
    `tests/test_research_backtest_signal_test.py` fixed in the same PR.
-   `pyproject.toml` is guarded, so Dio merges.
+   `pyproject.toml` is guarded, so the batch is merged by the session after
+   review.
 
 **While these batches land, no new cache and no new `get_lake_store` provider
 is added the old way.** A new cache is a `RefreshingMemo` (or `TtlMemo`;
