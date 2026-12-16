@@ -178,16 +178,19 @@ src/tail_lab/
 │
 └── api/                       # FastAPI app. The ONLY layer the frontend talks to.
     │                          # TODAY it is flat: main.py, auth.py, memo.py,
-    │                          # schemas.py and eight *_routes.py modules
-    │                          # (putlab_routes.py holds 20 of 35 endpoints).
-    │                          # The shape below is ADR 0037's END STATE,
-    │                          # reached batch by batch; deps.py and routers/
-    │                          # do not exist yet.
+    │                          # schemas.py, deps.py and eight *_routes.py
+    │                          # modules (putlab_routes.py holds 20 of 35
+    │                          # endpoints). The shape below is ADR 0037's END
+    │                          # STATE, reached batch by batch: deps.py exists
+    │                          # since batch 1; routers/ does not exist yet.
     ├── main.py                 # Composition root: lifespan, middleware,
     │                           # exception handlers, router includes.
-    ├── deps.py                 # (ADR 0037) The shared dependencies: one
-    │                           # cached lake store, settings (read fresh),
-    │                           # get_now/NowDep + AsOfDep, AssetQuery.
+    ├── deps.py                 # (ADR 0037, batch 1) The shared dependencies:
+    │                           # get_lake_store (one cached lake store),
+    │                           # get_settings (read fresh), get_now/NowDep +
+    │                           # AsOfDep, AssetQuery. Marks uses all of it;
+    │                           # putlab, main and ingest import its
+    │                           # get_lake_store as their own.
     ├── auth.py                 # The bearer-token policy and RequireToken.
     ├── memo.py                 # RefreshingMemo, the one cache type.
     ├── schemas.py              # Response models.
@@ -255,7 +258,7 @@ Rules, precisely. **Distinguish two different arrows:**
 | New implied-vol surface analytic (forwards, smiles, no-arbitrage checks) | `research/vol_surface/` -- coordinates are log-forward moneyness `k = ln(K/F)` and total variance `w` (`docs/adr/0036`); a fit is never a certificate, so every diagnostic is evaluated on the observed range. |
 | New tail/strike-ladder analytic | `research/surface/<name>.py`. This package deliberately does **not** implement `OptionPricer`: it prices relative to an anchor and has no sigma, rate or clock (`docs/adr/0026`). |
 | New backtest strategy/screen | `research/backtest/` — must read exclusively through `lake/asof.py`; a test that tries to leak future data must fail (`docs/adr/0009`). |
-| New API endpoint | **Today:** the area's `api/*_routes.py` module, getting the store from `putlab_routes.get_lake_store` (never a new provider, and never a fresh store per request) and any cache as a bounded `RefreshingMemo` (`max_entries` set), never a new dict. **Once `docs/adr/0037`'s batches land:** inputs through `api/deps.py` dependencies (from batch 1), the router for its surface under `api/routers/` (from batch 5, §4), one call into `research/`, `code_sha` stamps kept as they are, log. |
+| New API endpoint | **Today:** the area's `api/*_routes.py` module, with its inputs through `api/deps.py`: the store as `LakeStoreDep` (`deps.get_lake_store`; never a new provider, and never a fresh store per request), the as-of date as `AsOfDep`, a ticker as `AssetQuery`. Any cache is a bounded `RefreshingMemo` (`max_entries` set), never a new dict. **Once `docs/adr/0037`'s batches land:** the router for its surface under `api/routers/` (from batch 5, §4), one call into `research/`, `code_sha` stamps kept as they are, log. |
 | New env var / secret | Declared once, in the backend's settings module (mirrors `paper_app`'s `Settings` pattern). Never read `os.environ` elsewhere. If it's a credential, it's a `HUMAN_TODO.md` item, not something the agent provisions. |
 | New shared cross-layer type | `contracts/` — never duplicate a shape between `research` and `api`. |
 

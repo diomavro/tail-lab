@@ -19,8 +19,8 @@ a large one strictly in order.
 **While `docs/adr/0037`'s batches land, add no new cache and no new
 `get_lake_store` provider the old way.** A new cache is a bounded
 `RefreshingMemo` from `api/memo.py` (`max_entries` set), and a new route takes its store from the one shared
-provider: `putlab_routes.get_lake_store` today, `api/deps.py` once batch 1
-lands (the ADR's §Rollout). Those batches change test fixtures, so they
+provider, `LakeStoreDep` (`get_lake_store`) in `api/deps.py` (the ADR's
+§Rollout). Those batches change test fixtures, so they
 are interactive PRs, not items for this backlog.
 
 ## Next increments
