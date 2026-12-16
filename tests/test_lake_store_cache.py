@@ -88,9 +88,7 @@ class _EvictDuringGet(OrderedDict[tuple[str, str], pd.DataFrame]):
         super().__init__()
         self.evictor = threading.Thread(target=evict)
 
-    def get(  # type: ignore[override]
-        self, key: tuple[str, str], default: pd.DataFrame | None = None
-    ) -> pd.DataFrame | None:
+    def get(self, key: tuple[str, str], default: pd.DataFrame | None = None) -> pd.DataFrame | None:
         value = super().get(key, default)
         if value is not None and self.evictor.ident is None:
             self.evictor.start()
@@ -115,3 +113,61 @@ def test_a_hit_survives_a_concurrent_eviction_of_its_key(tmp_path: Path) -> None
     lru.evictor.join(timeout=5)
     assert list(got["close"]) == [1.0]
     assert list(store._frame_cache) == [("b", "2026-03-01")]  # the evictor did run
+
+
+class _MustHoldLock[K, V](OrderedDict[K, V]):
+    """An LRU that fails any touch made without the store's lock held. The
+    tests below are single-threaded, so ``locked()`` means this thread holds
+    it: an unlocked hit, insert or eviction is caught without a race."""
+
+    def __init__(self, store: DeltaLakeStore) -> None:
+        super().__init__()
+        self._store = store
+
+    def _check(self) -> None:
+        assert self._store._lru_lock.locked(), "LRU touched outside _lru_lock"
+
+    def get(self, key: K, default: V | None = None) -> V | None:
+        self._check()
+        return super().get(key, default)
+
+    def move_to_end(self, key: K, last: bool = True) -> None:
+        self._check()
+        super().move_to_end(key, last)
+
+    def popitem(self, last: bool = True) -> tuple[K, V]:
+        self._check()
+        return super().popitem(last)
+
+    def __setitem__(self, key: K, value: V) -> None:
+        self._check()
+        super().__setitem__(key, value)
+
+
+def test_the_frame_lru_is_only_touched_under_the_lock(tmp_path: Path) -> None:
+    store = DeltaLakeStore(tmp_path)
+    day = dt.date(2026, 3, 1)
+    for name in ("a", "b"):
+        store.write_bronze(name, day, _frame([1.0]))
+    store._FRAME_CACHE_MAX = 1
+    lru: _MustHoldLock[tuple[str, str], pd.DataFrame] = _MustHoldLock(store)
+    store._frame_cache = lru
+    store.read_bronze_as_of("a", day)  # miss, insert
+    store.read_bronze_as_of("a", day)  # hit
+    store.read_bronze_as_of("b", day)  # miss, insert, evict "a"
+    assert list(lru) == [("b", "2026-03-01")]
+
+
+def test_the_history_lru_is_only_touched_under_the_lock(tmp_path: Path) -> None:
+    store = DeltaLakeStore(tmp_path)
+    day = dt.date(2026, 3, 1)
+    store.write_bronze("h", day, pd.DataFrame({"k": ["x"], "v": [1.0]}))
+    store._HISTORY_CACHE_MAX = 1
+    lru: _MustHoldLock[
+        tuple[str, tuple[dt.date, ...], tuple[str, ...], tuple[tuple[str, str], ...]], pd.DataFrame
+    ] = _MustHoldLock(store)
+    store._history_cache = lru
+    store.read_bronze_history_as_of("h", day, columns=["v"], equals={"k": "x"})  # miss
+    store.read_bronze_history_as_of("h", day, columns=["v"], equals={"k": "x"})  # hit
+    store.read_bronze_history_as_of("h", day, columns=["k"], equals={"k": "x"})  # evict
+    assert len(lru) == 1

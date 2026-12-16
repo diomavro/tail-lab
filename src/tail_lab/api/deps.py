@@ -5,8 +5,10 @@ the settings, the wall clock, the point-in-time date and the ticker a caller nam
 replaces any of them with ``app.dependency_overrides[<provider>]``, keyed on
 the provider function below (``get_lake_store``, ``get_settings``, ...).
 
-Only the Marks route uses this module so far; the other routers move onto it
-one batch at a time.
+The Marks route uses all of it. ``get_lake_store`` is also the provider
+``putlab_routes``, ``main`` and ``ingest_routes`` import, and ``coverage`` and
+``vol_surface`` reach it through ``putlab_routes``. The rest of the routers
+move onto it one batch at a time.
 """
 
 from __future__ import annotations
@@ -30,9 +32,11 @@ TICKER_PATTERN = r"^[A-Za-z][A-Za-z0-9.\-]{0,9}$"
 
 
 def get_settings() -> Settings:
-    """The settings, read fresh on every call (about 0.6 ms, ``.env``
-    included), so a rotated secret takes effect without a restart -- the
-    one settings policy, shared with ``api/auth.py``."""
+    """The settings, read fresh on every call (``.env`` included), so a
+    rotated secret takes effect without a restart -- the one settings policy,
+    shared with ``api/auth.py``. The exception is the cached lake store: it
+    keeps the storage credentials it was built with, so a rotated storage key
+    still needs a restart."""
     return _load_settings()
 
 

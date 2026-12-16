@@ -93,23 +93,48 @@ def test_a_repeat_request_is_served_from_the_memo(
     assert calls == ["spy"]
 
 
-def test_the_memo_is_bounded_whatever_as_of_a_caller_sends(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("start", "cap"),
+    [(dt.date(2026, 1, 2), 24), (dt.date(2027, 1, 1), 8)],
+    ids=["past-dates-24", "today-or-later-8"],
+)
+def test_each_memo_holds_exactly_its_cap(
+    client: TestClient,
+    store: DeltaLakeStore,
+    monkeypatch: pytest.MonkeyPatch,
+    start: dt.date,
+    cap: int,
 ) -> None:
-    # as_of is caller-chosen, so every date is a new key: past the cap the
-    # oldest entry must go (it is rebuilt on its next request), or a crawler
-    # walking the calendar grows the process without limit.
-    spy = _Counting()
-    monkeypatch.setattr(marks_routes, "compute_quote_coverage", spy)
-    days = [dt.date(2026, 1, 2) + dt.timedelta(days=i) for i in range(33)]
-    for day in days:
-        resp = client.get("/api/putlab/marks", params={"symbol": "spy", "as_of": day.isoformat()})
-        assert resp.status_code == 200  # a failure is never memoised, so would prove nothing
-    assert len(spy.calls) == 33
-    client.get("/api/putlab/marks", params={"symbol": "spy", "as_of": days[-1].isoformat()})
-    assert len(spy.calls) == 33  # the newest is still held
-    client.get("/api/putlab/marks", params={"symbol": "spy", "as_of": days[0].isoformat()})
-    assert len(spy.calls) == 34  # the oldest was evicted
+    # as_of is caller-chosen, so every date is a new key: past its cap a memo
+    # must drop the oldest entry, or a crawler walking the calendar grows the
+    # process without limit -- and below it, nothing may be dropped early.
+    grid = marks_routes.compute_quote_coverage(store, symbol="spy", as_of=dt.date(2026, 1, 2))
+    built: list[dt.date] = []
+
+    def canned(lake: DeltaLakeStore, *, symbol: str, as_of: dt.date) -> object:
+        built.append(as_of)
+        return grid
+
+    monkeypatch.setattr(marks_routes, "compute_quote_coverage", canned)
+    app.dependency_overrides[deps.get_now] = lambda: dt.datetime(2026, 6, 1, 12, tzinfo=dt.UTC)
+    days = [start + dt.timedelta(days=i) for i in range(cap + 1)]
+
+    def ask(day: dt.date) -> None:
+        assert (
+            client.get(URL, params={"symbol": "spy", "as_of": day.isoformat()}).status_code == 200
+        )
+
+    try:
+        for _ in range(2):
+            for day in days[:cap]:
+                ask(day)
+        assert len(built) == cap  # all held: the second pass built nothing
+        ask(days[cap])  # one past the cap...
+        ask(days[1])  # (the second-oldest is still held)
+        ask(days[0])  # ...evicted the oldest
+    finally:
+        app.dependency_overrides.pop(deps.get_now, None)
+    assert built == [*days[:cap], days[cap], days[0]]
 
 
 def test_a_lake_that_cannot_be_read_is_a_logged_503(

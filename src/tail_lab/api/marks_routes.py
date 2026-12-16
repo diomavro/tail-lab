@@ -43,8 +43,8 @@ _READ_ERRORS: tuple[type[Exception], ...] = (*LAKE_READ_ERRORS, duckdb.Error)
 
 type _Key = tuple[str, dt.date]
 
-# fresh_s == serve_stale_s: a plain TTL, never served stale. The two caps
-# add up to the 32 entries the single memo held before.
+# fresh_s == serve_stale_s: a plain TTL, never served stale. The old single
+# memo held 32 entries of any kind; a walk over past dates now keeps 24.
 _PINNED: RefreshingMemo[_Key, QuoteCoverage] = RefreshingMemo(
     name="putlab.marks.pinned",
     fresh_s=_TTL_PINNED_S,
