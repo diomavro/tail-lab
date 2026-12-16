@@ -2902,7 +2902,7 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       (`AsOfDep` in `api/deps.py`, batches 1, 2 and 4); do not pick it up
       separately.* `_resolve_as_of` is defined twice
       (`putlab_routes.py`, `putlab_memory_routes.py`), and
-      `coverage_routes.py`, `marks_routes.py` and `main.py` inline the same
+      `coverage_routes.py` and `main.py` inline the same
       `as_of or now(UTC).date()`.
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from

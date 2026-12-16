@@ -188,7 +188,7 @@ src/tail_lab/
     ├── deps.py                 # (ADR 0037, batch 1) The shared dependencies:
     │                           # get_lake_store (one cached lake store),
     │                           # get_settings (read fresh), get_now/NowDep +
-    │                           # AsOfDep, AssetQuery. Marks uses all of it;
+    │                           # AsOfDep, AssetQuery. Marks uses all but SettingsDep;
     │                           # putlab, main and ingest import its
     │                           # get_lake_store as their own.
     ├── auth.py                 # The bearer-token policy and RequireToken.

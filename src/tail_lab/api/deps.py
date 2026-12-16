@@ -5,7 +5,7 @@ the settings, the wall clock, the point-in-time date and the ticker a caller nam
 replaces any of them with ``app.dependency_overrides[<provider>]``, keyed on
 the provider function below (``get_lake_store``, ``get_settings``, ...).
 
-The Marks route uses all of it. ``get_lake_store`` is also the provider
+The Marks route uses all of it except ``SettingsDep``. ``get_lake_store`` is also the provider
 ``putlab_routes``, ``main`` and ``ingest_routes`` import, and ``coverage`` and
 ``vol_surface`` reach it through ``putlab_routes``. The rest of the routers
 move onto it one batch at a time.
