@@ -73,15 +73,19 @@ class RawSvi:
 
     def w(self, k: np.ndarray) -> np.ndarray:
         x = k - self.m
-        return self.a + self.b * (self.rho * x + np.sqrt(x * x + self.sigma**2))
+        return np.asarray(
+            self.a + self.b * (self.rho * x + np.sqrt(x * x + self.sigma**2)), dtype=np.float64
+        )
 
     def w_prime(self, k: np.ndarray) -> np.ndarray:
         x = k - self.m
-        return self.b * (self.rho + x / np.sqrt(x * x + self.sigma**2))
+        return np.asarray(
+            self.b * (self.rho + x / np.sqrt(x * x + self.sigma**2)), dtype=np.float64
+        )
 
     def w_second(self, k: np.ndarray) -> np.ndarray:
         x = k - self.m
-        return self.b * self.sigma**2 / (x * x + self.sigma**2) ** 1.5
+        return np.asarray(self.b * self.sigma**2 / (x * x + self.sigma**2) ** 1.5, dtype=np.float64)
 
 
 @dataclass(frozen=True)
