@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tail_lab.api import deps, marks_routes, putlab_routes
-from tail_lab.api.deps import AsOfDep, AssetQuery
+from tail_lab.api.deps import AsOfDep, AssetQuery, SettingsDep
 from tail_lab.api.main import app
 from tail_lab.lake.store import DeltaLakeStore, LakeStore
 
@@ -102,14 +102,12 @@ def configured_lake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
     caches emptied before and after so no other test sees this root."""
     monkeypatch.setenv("TAIL_LAB_LAKE_BACKEND", "local")
     monkeypatch.setenv("TAIL_LAB_LAKE_ROOT", str(tmp_path))
-    deps.get_settings.cache_clear()
     deps.get_lake_store.cache_clear()
     marks_routes._PINNED.clear()
     marks_routes._TODAY.clear()
     try:
         yield tmp_path
     finally:
-        deps.get_settings.cache_clear()
         deps.get_lake_store.cache_clear()
         marks_routes._PINNED.clear()
         marks_routes._TODAY.clear()
@@ -143,8 +141,16 @@ def test_every_request_gets_the_same_store(
     assert putlab_routes.get_lake_store() is seen[0]
 
 
-def test_settings_are_read_once(configured_lake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    first = deps.get_settings()
-    monkeypatch.setenv("TAIL_LAB_LAKE_ROOT", "/somewhere/else")
-    assert deps.get_settings() is first
-    assert deps.get_settings().lake_root == configured_lake
+@_probe.get("/probe/settings")
+def _settings(settings: SettingsDep) -> dict[str, str]:
+    return {"lake_root": str(settings.lake_root)}
+
+
+def test_settings_are_read_fresh_on_every_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    # One settings policy with auth: a changed env (a rotated secret) is seen
+    # by the next request, with no restart.
+    client = TestClient(_probe)
+    monkeypatch.setenv("TAIL_LAB_LAKE_ROOT", "/first")
+    assert client.get("/probe/settings").json() == {"lake_root": "/first"}
+    monkeypatch.setenv("TAIL_LAB_LAKE_ROOT", "/second")
+    assert client.get("/probe/settings").json() == {"lake_root": "/second"}

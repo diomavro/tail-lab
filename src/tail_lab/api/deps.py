@@ -29,9 +29,10 @@ from tail_lab.lake.store import LakeStore
 TICKER_PATTERN = r"^[A-Za-z][A-Za-z0-9.\-]{0,9}$"
 
 
-@lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """The process's settings, read once: ``Settings()`` re-reads ``.env``."""
+    """The settings, read fresh on every call (about 0.6 ms, ``.env``
+    included), so a rotated secret takes effect without a restart -- the
+    one settings policy, shared with ``api/auth.py``."""
     return _load_settings()
 
 
