@@ -30,6 +30,7 @@ import datetime as dt
 import hashlib
 import logging
 import operator
+import threading
 import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
@@ -314,6 +315,14 @@ class DeltaLakeStore(LakeStore):
             tuple[str, tuple[dt.date, ...], tuple[str, ...], tuple[tuple[str, str], ...]],
             pd.DataFrame,
         ] = OrderedDict()
+        # Guards the two LRU OrderedDicts above, never the reads that fill
+        # them. A store is shared by concurrent requests, and an LRU hit is
+        # get-then-move_to_end: another thread's popitem between the two
+        # evicts the key and move_to_end raises KeyError (reproduced with 8
+        # threads on a 1-entry cache). The plain dicts, and the lone get in
+        # read_bronze_columns_as_of, need no lock: each touch is one GIL-atomic
+        # get or set, and a lost race costs a re-read, not an error.
+        self._lru_lock = threading.Lock()
 
     @property
     def root(self) -> Path | str:
@@ -472,15 +481,17 @@ class DeltaLakeStore(LakeStore):
         table_uri = self._table_uri(self._bronze_table_key(dataset))
         snapshot_date = self._resolve_cached(table_uri, dataset, as_of)
         key = (dataset, snapshot_date.isoformat())
-        cached = self._frame_cache.get(key)
-        if cached is not None:
-            self._frame_cache.move_to_end(key)
-            return snapshot_date, cached
+        with self._lru_lock:
+            cached = self._frame_cache.get(key)
+            if cached is not None:
+                self._frame_cache.move_to_end(key)
+                return snapshot_date, cached
         df = self._read_bronze_partition(table_uri, snapshot_date)
-        self._frame_cache[key] = df
-        self._frame_cache.move_to_end(key)
-        while len(self._frame_cache) > self._FRAME_CACHE_MAX:
-            self._frame_cache.popitem(last=False)
+        with self._lru_lock:
+            self._frame_cache[key] = df
+            self._frame_cache.move_to_end(key)
+            while len(self._frame_cache) > self._FRAME_CACHE_MAX:
+                self._frame_cache.popitem(last=False)
         return snapshot_date, df
 
     def read_bronze_as_of(self, dataset: str, as_of: dt.date) -> pd.DataFrame:
@@ -564,13 +575,17 @@ class DeltaLakeStore(LakeStore):
         # ignored partition changes the key. The only staleness is the date
         # list's TTL. Never seeds _frame_cache; every read returns a copy.
         key = (dataset, tuple(dates), tuple(columns), tuple(sorted(equals.items())))
-        cached = self._history_cache.get(key)
+        with self._lru_lock:
+            cached = self._history_cache.get(key)
+            if cached is not None:
+                self._history_cache.move_to_end(key)
         if cached is None:
             cached = self._scan_history(dataset, dates, columns, equals)
-            self._history_cache[key] = cached
-            while len(self._history_cache) > self._HISTORY_CACHE_MAX:
-                self._history_cache.popitem(last=False)
-        self._history_cache.move_to_end(key)
+            with self._lru_lock:
+                self._history_cache[key] = cached
+                self._history_cache.move_to_end(key)
+                while len(self._history_cache) > self._HISTORY_CACHE_MAX:
+                    self._history_cache.popitem(last=False)
         return cached.copy()
 
     def read_bronze_column_as_of(self, dataset: str, as_of: dt.date, column: str) -> pd.Series:
