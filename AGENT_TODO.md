@@ -16,6 +16,13 @@ Ordered roughly by `docs/END_STATE.md` §5's milestone sequence; the top of
 the list is not a strict queue — a smaller, sharper item out of order beats
 a large one strictly in order.
 
+**While `docs/adr/0037`'s batches land, add no new cache and no new
+`get_lake_store` provider the old way.** A new cache is a `RefreshingMemo`
+from `api/memo.py`, and a new route takes its store from the one shared
+provider: `putlab_routes.get_lake_store` today, `api/deps.py` once batch 1
+lands (the ADR's §Rollout). Those batches change test fixtures, so they
+are interactive PRs, not items for this backlog.
+
 ## Next increments
 
 - [x] **Re-score the 54 hypothesis-memory records written under the old
@@ -2402,8 +2409,10 @@ new module near-complete, with a pinned synthetic case with a known answer
       The panel is for PX1/PX3's offline `make` targets.
 
       **Build:** reuse `get_lake_store`, `_resolve_as_of`, `_snapshot`,
-      `_log_run`, and a TTL memo shaped like `_SWEEP_CACHE` for the (small)
-      snapshot reads — do not add a second caching convention. Query params:
+      `_log_run`, and a `RefreshingMemo` (`api/memo.py`) built as a plain
+      TTL (`fresh_s == serve_stale_s`) with `max_entries` set, for the
+      (small) snapshot reads. Do not copy `_SWEEP_CACHE`: its bare-dict
+      shape is one of the four conventions `docs/adr/0037` retires. Query params:
       `symbol`, `as_of` (optional; `_resolve_as_of` falls back to today's UTC
       date, so tests must always pass it explicitly), `moneyness_pct` (the
       anchor, same meaning as the existing OOM control), and `tenor_days`
