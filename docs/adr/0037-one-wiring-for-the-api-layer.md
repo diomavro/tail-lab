@@ -293,7 +293,7 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
 5. **A route does four things.**
    1. Receive its inputs through dependencies.
    2. Make one call into `research/`.
-   3. Stamp `code_sha`, where the response already carries it.
+   3. Keep its `code_sha` stamps exactly as they are today.
    4. Log the run (`docs/STANDARDS.md` §f).
 
    Orchestration moves to `research/` functions whose results carry their own
@@ -305,17 +305,14 @@ Measured on `3ba98e3` (origin/main, 2026-12-16):
    - the backtest's benchmark, the roll schedule's per-leg reads, the coverage
      analytics, the Book's reads and the Surface's dividend fallback each move
      in a batch-6 step;
-   - `code_sha` is stamped one way, through one helper, which replaces
-     **only the stamps that exist today**: `deribit_routes.py:134` (used at
-     `:145` and `:191`), `putlab_memory_routes.py:138` and `putlab_routes`'
-     three `model_copy(update=…)` sites. Batch 2 does the first two and batch
-     4 the last. **No response gains a field.** `QuoteCoverage`,
-     `SymbolCoverage` and `VolSurface` carry no `code_sha` today and get
-     none, because the response shapes and the hand-mirrored `client.ts` do
-     not change. The wrapper response models stay as they are;
+   - **`code_sha` stamping stays exactly as it is today.** It is stamped in
+     several ways (`model_copy`, constructor arguments, log fields), and
+     unifying them is not part of this upgrade. A moved route keeps its
+     stamps verbatim, and **no response gains or loses a field**, so the
+     hand-mirrored `client.ts` does not change;
    - **stays:** the memory route's `run_id` provenance. It assembles the
      run's identity from snapshot ids the research result already carries,
-     which is stamping, the route's step 3, not research;
+     which is stamping, not research;
    - **stays:** the option-chain write in `ingest_routes.py`. It is not
      research, and `api/` may not import `ingestion`, so it cannot move to
      `research/`. Moving it to another `api/` module would buy nothing, so
@@ -431,8 +428,23 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
      aspirational" heading, to match. Guarded.
 2. **Deps everywhere outside `putlab_routes`:** `main`, `coverage`,
    `vol_surface`, `putlab_memory` (which ends the cold verdict recording),
-   `deribit`, `feedback`, `ingest`, and auth as a dependency. The `code_sha`
-   helper lands here and replaces the Deribit and memory stamps only.
+   `deribit`, `feedback`, `ingest`, and auth as a dependency.
+   - **Auth tests move with it.** Once `RequireToken` reads `SettingsDep`, a
+     patch of `tail_lab.api.auth.get_settings` no longer reaches the policy.
+     The worst case is `test_token_unset_is_404`
+     (`tests/test_api_deribit_routes.py:166`): the default token is `None`,
+     so it would still pass with the gate's patch doing nothing. These move to
+     overriding `deps.get_settings` in this batch:
+     - `tests/test_api_deribit_routes.py:89, 166, 472`;
+     - `tests/test_api_feedback.py:36`;
+     - `tests/test_api_ingest.py:49`;
+     - `tests/test_api_auth.py:14, 44, 56`.
+
+     `tests/test_api_auth.py:71` is an identity check
+     (`module._require_token is require_bearer_token`) and changes to check
+     that each token route depends on `RequireToken`. **Every unset-token
+     test must be shown to fail when the gate is removed**: delete the 404
+     branch, watch the test go red, then restore it.
    - **Import cycle:** `RequireToken` needs `SettingsDep` from `deps.py`. If
      `deps.py` also imported `auth.py` to re-export it, the two would import
      each other. So the edge runs one way: `auth.py` imports `deps`
@@ -465,8 +477,6 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
    - **The memo registry and `reset_all()` land here**, covering
      `putlab_routes`' memos, marks' two and `vol_surface_routes._SURFACE_MEMO`
      (`vol_surface_routes.py:31`).
-   - Batch 2's `code_sha` helper takes over `putlab_routes`' three
-     `model_copy(update=…)` stamps.
    - The tests that change:
      - the two hand-kept cache-clearing lists, marks' direct clears and
        `tests/test_api_vol_surface.py:36, 42`'s
