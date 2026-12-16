@@ -417,7 +417,8 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
      overrides on any of those names override them all until their batch
      rewrites them. `tests/test_api_putlab.py:440` patches
      `main.putlab_lake_store`, a name that goes away, so it is renamed to
-     `main.get_lake_store` in this batch.
+     `main.get_lake_store` in this batch. `tests/test_api_memo.py:390`
+     patches `main.putlab_lake_store` too, and is renamed along with it.
    - The store-cache lock lands here, since this is the first batch that widens
      sharing.
    - Measure a marks request cold and warm, before and after, and put the
@@ -433,12 +434,20 @@ repo requires for a structural move. `ARCHITECTURE.md` is a guarded path.
      patch of `tail_lab.api.auth.get_settings` no longer reaches the policy.
      The worst case is `test_token_unset_is_404`
      (`tests/test_api_deribit_routes.py:166`): the default token is `None`,
-     so it would still pass with the gate's patch doing nothing. These move to
-     overriding `deps.get_settings` in this batch:
+     so it would still pass with the gate's patch doing nothing. Only the
+     route-level tests move to overriding `deps.get_settings` in this batch:
      - `tests/test_api_deribit_routes.py:89, 166, 472`;
      - `tests/test_api_feedback.py:36`;
-     - `tests/test_api_ingest.py:49`;
-     - `tests/test_api_auth.py:14, 44, 56`.
+     - `tests/test_api_ingest.py:49`.
+
+     `tests/test_api_auth.py:14, 44, 56` cannot: they call
+     `require_bearer_token(...)` directly, and `dependency_overrides` only
+     works inside FastAPI's dependency solver, so an override would leave
+     `:56` (the freshness test) exercising nothing but its own lambda. These
+     direct-call tests instead pass a `Settings` (or the token) straight to
+     the policy function, or go through a `TestClient`. Freshness of settings
+     is pinned by batch 1's
+     `tests/test_api_deps.py::test_settings_are_read_fresh_on_every_request`.
 
      `tests/test_api_auth.py:71` is an identity check
      (`module._require_token is require_bearer_token`) and changes to check
