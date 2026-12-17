@@ -10,9 +10,9 @@ import type { Locator, Page } from '@playwright/test'
  *  silently). getByRole skips hidden elements, so this finds exactly the open
  *  tab's panel.
  *
- *  Chrome outside the panels (masthead, dateline, tab list, rail, footer) and
- *  portaled popovers (ConceptInfo's tooltip and dialog, on document.body) are
- *  still found on `page`. */
+ *  Chrome outside the panels (masthead, dateline, tab list, rail, footer) is
+ *  still found on `page`, and so are ConceptInfo's tooltip and dialog: they
+ *  are portaled into the open panel (the body from the rail) and hide with it. */
 export function openPanel(page: Page): Locator {
   return page.getByRole('tabpanel')
 }

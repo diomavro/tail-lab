@@ -356,7 +356,16 @@ fetch effect refetches on return as it did on remount, and a button-driven run
 keeps going (a `useAction` run is aborted only by the next run). `<Activity>`
 changes what a tab keeps, not what it reads: the shell's reads are still gated
 on the open tab, so a hidden tab reads nothing when a control changes
-elsewhere. `ParamRail` still remounts per tab (`key={tab}`).
+elsewhere. A view that seeds its own input from a shared control once, at
+mount, takes that control as its `key` in the shell (Marks its name from the
+rail's, the Portfolio its window from the years), so a control changed on
+another tab re-seeds it as the old remount did, and an untouched round trip
+keeps it. `ConceptInfo` portals its tooltip and dialog to its own tab panel
+(the body from the rail), out of any scrolling table, so they hide with the
+tab in the same commit, and closes the dialog when the tab hides. Closing alone
+would not do: React runs a hidden tab's state updates at idle priority, so a
+body-portaled dialog floated over the next tab for about a second. `ParamRail` still remounts
+per tab (`key={tab}`).
 
 **Where this is going: `docs/adr/0038`.** It sets the target shape (one
 `fetch` in `api/http.ts`, one read hook, a folder per surface under
@@ -397,9 +406,9 @@ in the page under a hidden `<Activity>`, and CSS, text, label and test-id
 locators match its elements too (they are `display: none`, not removed), so a
 `.first()` can silently pick the hidden copy; `getByRole` skips hidden
 elements, so it finds only the open panel. Chrome outside the
-panels (masthead, dateline, tab list, rail, footer) and portaled popovers
-(`ConceptInfo`'s tooltip and dialog, on `document.body`) are still found on
-`page`. The rule is not retroactive: an older assertion was rescoped where it
+panels (masthead, dateline, tab list, rail, footer) is still found on `page`,
+and so are `ConceptInfo`'s tooltip and dialog, which are portaled into the
+open panel (the body from the rail) and hide with it. The rule is not retroactive: an older assertion was rescoped where it
 broke, and a new one follows the rule.
 
 Vitest (`npm test`, `vitest.config.ts`) runs `src/**/*.test.ts` in node, with
