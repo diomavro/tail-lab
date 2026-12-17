@@ -124,6 +124,7 @@ __all__ = [
     "index_nbytes",
     "panel_snapshot_id",
     "with_panel_prehistory",
+    "with_panel_prehistory_cited",
 ]
 
 _LOGGER = logging.getLogger(__name__)
@@ -852,6 +853,13 @@ def _panel_spot(store: LakeStore, symbol: str, as_of: dt.date) -> tuple[pd.Serie
 def with_panel_prehistory(
     store: LakeStore, prices: pd.Series, *, symbol: str, as_of: dt.date
 ) -> pd.Series:
+    """:func:`with_panel_prehistory_cited`'s price path alone."""
+    return with_panel_prehistory_cited(store, prices, symbol=symbol, as_of=as_of)[0]
+
+
+def with_panel_prehistory_cited(
+    store: LakeStore, prices: pd.Series, *, symbol: str, as_of: dt.date
+) -> tuple[pd.Series, str | None]:
     """``prices`` with the optionsDX panel's earlier sessions in front of it,
     converted into ``prices``' own basis -- or ``prices`` unchanged.
 
@@ -874,14 +882,22 @@ def with_panel_prehistory(
     Point-in-time: the panel snapshot is the one known on ``as_of`` and no
     session after ``as_of`` is read; every added session predates
     ``prices``' first.
+
+    Also returns the id of the panel snapshot consulted, whether or not the
+    seam accepted it (it was read), or ``None`` when no panel was consulted
+    (no panel for ``symbol``, or ``prices`` empty). It is the id
+    :func:`_panel_spot` resolved and memoises the spot under, so no second
+    lookup is needed to cite it. On a memo miss ``_panel_spot`` resolves the
+    relation it scans a second time, uncached, so an ingest landing between
+    the two can leave the id one partition behind the spot it scanned.
     """
     symbol = symbol.lower()
     found = _panel_spot(store, symbol, as_of) if not prices.empty else None
     if found is None:
-        return prices
+        return prices, None
     spot, snapshot_id = found
     if not (spot.index < prices.index[0]).any():
-        return prices
+        return prices, snapshot_id
     seam = prices.iloc[:SEAM_SESSIONS]
     shared = spot.reindex(seam.index).dropna()
     ratios = shared / seam.loc[shared.index]
@@ -899,7 +915,7 @@ def with_panel_prehistory(
             len(seam),
             basis,
         )
-        return prices
+        return prices, snapshot_id
 
     path = spot.loc[spot.index <= shared.index[0]]
     step = path / path.shift(1)
@@ -909,7 +925,7 @@ def with_panel_prehistory(
     if len(breaks):
         earlier = earlier.loc[earlier.index >= breaks[-1]]
     if earlier.empty:
-        return prices
+        return prices, snapshot_id
     _LOGGER.info(
         "price_prehistory.spliced symbol=%s snapshot=%s basis=%.6g sessions=%d first=%s",
         symbol,
@@ -920,4 +936,4 @@ def with_panel_prehistory(
     )
     spliced: pd.Series = pd.concat([earlier / basis, prices])
     spliced.name = prices.name
-    return spliced
+    return spliced, snapshot_id

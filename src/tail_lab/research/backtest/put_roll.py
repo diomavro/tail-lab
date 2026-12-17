@@ -268,8 +268,9 @@ class PutBacktestResult(BaseModel):
     #: expiry — lets the tape show at which horizons the hedge beat the market.
     annualized_so_far: list[AnnualizedPoint]
     #: S&P 500 buy-and-hold annualized over the same window — the hurdle the tape
-    #: draws the annualized-so-far line against. Populated by the API route (the
-    #: pure engine has no benchmark), so it defaults to ``None``.
+    #: draws the annualized-so-far line against. Populated by
+    #: ``benchmark.compute_backtest_vs_benchmark`` (``compute_put_backtest``
+    #: reads no benchmark), so it defaults to ``None``.
     benchmark_annualized: float | None = None
     #: "model" (default) or "market" — whether every premium in this run came
     #: from BlackScholesPricer or from a real listed ask via quote_fills. See
@@ -316,9 +317,9 @@ class PutBacktestResult(BaseModel):
     dividend_snapshot: str | None = None
     #: Every bronze snapshot the run read (the asset's price path, its panel
     #: prehistory when consulted, the dividend snapshot when one exists, and
-    #: the benchmark the API route adds), and the code that computed it. A
-    #: caller's quote source is not cited: no route passes one yet, and the
-    #: caller holds its snapshot.
+    #: the benchmark ``benchmark.compute_backtest_vs_benchmark`` adds), and the
+    #: code that computed it. A caller's quote source is not cited: no route
+    #: passes one yet, and the caller holds its snapshot.
     #: `docs/STANDARDS.md`: "a result without both is not trustworthy and
     #: should not be surfaced". ``code_sha`` is stamped on by the route, as
     #: for `ranking.UniverseRanking`, since ``research/`` may not read config.
@@ -336,6 +337,18 @@ class PutBacktestResult(BaseModel):
     mtm_curve: list[EquityPoint]  # daily mark-to-model cum P&L, aligned with price_path
     price_path: list[PricePoint]  # underlying over the traded window (for the tape)
     cycles: list[PutRollCycle]
+
+    def log_outputs(self) -> dict[str, object]:
+        """The headline outputs the ``putlab.backtest`` run log carries
+        (``docs/STANDARDS.md`` §f), in its order."""
+        return {
+            "n_cycles": self.n_cycles,
+            "roi_on_premium": self.roi_on_premium,
+            "net_pnl": self.net_pnl,
+            "q_source": self.q_source,
+            "sharpe_ratio": self.sharpe_ratio,
+            "benchmark_annualized": self.benchmark_annualized,
+        }
 
 
 def trailing_realized_vol(prices: pd.Series, *, window: int = REALIZED_VOL_WINDOW) -> pd.Series:
@@ -1311,6 +1324,22 @@ def price_snapshot_ids(store: LakeStore, asset: str, as_of: dt.date) -> list[str
     panel = panel_snapshot_id(store, asset, as_of)
     ohlcv = store.bronze_snapshot_id(dataset_id(asset), as_of)
     return [ohlcv] if panel is None else [ohlcv, panel]
+
+
+def load_asof_prices_cited(
+    store: LakeStore, asset: str, as_of: dt.date
+) -> tuple[pd.Series, list[str]]:
+    """:func:`load_asof_series`'s price path (no vol proxy), plus the
+    snapshots it was read from, in :func:`price_snapshot_ids`' order: the
+    OHLCV id from that read's own resolution (:func:`load_ohlcv_prices_cited`)
+    and the panel id the splice consulted
+    (``quote_fills.with_panel_prehistory_cited``). Raises ``LookupError``
+    when no OHLCV snapshot is known, as the reader does."""
+    from tail_lab.research.backtest.quote_fills import with_panel_prehistory_cited
+
+    closes, ohlcv = load_ohlcv_prices_cited(store, asset, as_of)
+    prices, panel = with_panel_prehistory_cited(store, closes, symbol=asset, as_of=as_of)
+    return prices, [ohlcv] if panel is None else [ohlcv, panel]
 
 
 def compute_put_backtest(

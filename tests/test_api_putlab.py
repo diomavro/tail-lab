@@ -123,8 +123,9 @@ def test_backtest_cites_its_snapshots_and_the_running_code(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """docs/STANDARDS.md: the Workspace's headline result carries the bronze
-    snapshots it read -- the asset's own, then the SPY benchmark the route
-    reads for the hurdle -- and the deploy's code sha, in the payload."""
+    snapshots it read -- the asset's own, then the SPY benchmark read for the
+    hurdle (``research/backtest/benchmark.py``) -- and the deploy's code sha,
+    in the payload."""
     from tail_lab.config import Settings
 
     store = app.dependency_overrides[get_lake_store]()
@@ -173,9 +174,9 @@ def test_backtest_second_call_served_from_cache(
     assert first.status_code == 200
 
     def _boom(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("compute_put_backtest called on a cache hit")
+        raise AssertionError("compute_backtest_vs_benchmark called on a cache hit")
 
-    monkeypatch.setattr(putlab_routes, "compute_put_backtest", _boom)
+    monkeypatch.setattr(putlab_routes, "compute_backtest_vs_benchmark", _boom)
     second = client.get("/api/putlab/backtest", params=params)
     assert second.status_code == 200
     assert second.json() == first.json()
@@ -2447,13 +2448,13 @@ def test_a_leftover_moneyness_never_splits_or_changes_a_delta_answer(
     # ignored -- one compute, one cache entry -- and even an out-of-range
     # leftover never refuses the request.
     calls = {"n": 0}
-    real = putlab_routes.compute_put_backtest
+    real = putlab_routes.compute_backtest_vs_benchmark
 
     def counted(*args: object, **kwargs: object) -> object:
         calls["n"] += 1
         return real(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(putlab_routes, "compute_put_backtest", counted)
+    monkeypatch.setattr(putlab_routes, "compute_backtest_vs_benchmark", counted)
     a = {
         "asset": "spy",
         "strike_rule": "delta",
