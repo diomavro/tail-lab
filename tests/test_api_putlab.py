@@ -1351,6 +1351,31 @@ def test_both_schedule_routes_mark_and_log_from_the_research_call(
     ]
 
 
+_SCHEDULE_CALLS = ("compute_roll_schedule", "compute_marked_schedule")
+
+
+@pytest.mark.parametrize(
+    ("path", "research"),
+    [
+        ("/api/putlab/roll-schedule", "compute_roll_schedule"),
+        ("/api/putlab/roll-schedule/marked", "compute_marked_schedule"),
+    ],
+)
+def test_each_schedule_route_serves_its_one_research_call(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str, research: str
+) -> None:
+    """ADR 0037 Decision 5: each route makes its one call into ``research/``.
+    A route that quoted its legs inline would serve the same body, so only
+    the call shows it."""
+    calls = {name: _counted(monkeypatch, name) for name in _SCHEDULE_CALLS}
+    params = {"moneyness_pct": 5, "tenor_weeks": 4, "years": 1, "top_k": 3}
+    assert client.get(path, params=params).status_code == 200
+    # One call, and not the other route's as well.
+    assert {name: len(c) for name, c in calls.items()} == {
+        name: int(name == research) for name in _SCHEDULE_CALLS
+    }
+
+
 def _seed_chain(store: DeltaLakeStore, ingest_date: dt.date) -> None:
     from tail_lab.contracts.option_chain import DATASET
     from tail_lab.research.surface.paretan import ParetanTail
