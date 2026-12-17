@@ -1,4 +1,5 @@
-"""API tests for the per-name data-coverage grid (``api/coverage_routes.py``).
+"""API tests for the per-name data-coverage grid (``api/coverage_routes.py``,
+over ``research/name_coverage.py``).
 
 Counts are derived here from the dates each dataset was seeded with, not read
 back from the route, so a route that miscounts (or counts the wrong dataset)
