@@ -7,13 +7,19 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
-from tail_lab.api.main import app, cache_control_for, get_lake_store
+from tail_lab.api.main import REFUSALS, app, cache_control_for, get_lake_store
 from tail_lab.api.schemas import VixStretchResponse
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.blob_store import BlobNotFound
+from tail_lab.lake.store import BronzeSnapshotMissing, DataNotKnown, DeltaLakeStore
+from tail_lab.research.backtest.hedge_overlay import OverlayDataMissing
+from tail_lab.research.backtest.portfolio import InvalidPortfolio
+from tail_lab.research.backtest.strike_rule import UnreachableDeltaError
+from tail_lab.research.regimes.timeline import NoCreditHistory
 from tail_lab.transforms.vix import STRETCH_WINDOW
 
 
@@ -182,3 +188,80 @@ def test_vix_stretch_as_of_respects_point_in_time(tmp_path: Path) -> None:
     assert body_day1["close"] == pytest.approx(day1_closes[-1])
     assert body_day2["close"] == pytest.approx(80.0)
     assert body_day1["z_score"] != body_day2["z_score"]
+
+
+# ---- the app's refusal handlers (docs/adr/0037 Decision 2) -----------------
+
+
+def _copy_of_app_raising(exc: Exception) -> TestClient:
+    """A bare app carrying exactly ``main.app``'s exception handlers, with one
+    route that raises ``exc`` and one that translates it the way the routes do
+    today, so a test can compare the two answers byte for byte."""
+    copy = FastAPI(exception_handlers=dict(app.exception_handlers))
+
+    @copy.get("/raise")
+    def raise_it() -> None:
+        raise exc
+
+    @copy.get("/translated/{status}")
+    def translated(status: int) -> None:
+        raise HTTPException(status_code=status, detail=str(exc))
+
+    return TestClient(copy, raise_server_exceptions=False)
+
+
+def test_the_app_registers_exactly_these_refusals() -> None:
+    """The policy itself: which errors are refusals and with what status. A
+    handler for bare ``LookupError`` or ``ValueError`` would turn any stray
+    ``KeyError`` or ``ValueError`` into a 404 or 422."""
+    assert {
+        DataNotKnown: 404,
+        BlobNotFound: 404,
+        UnreachableDeltaError: 422,
+        InvalidPortfolio: 422,
+    } == REFUSALS
+    for exc_type in REFUSALS:
+        assert exc_type in app.exception_handlers
+    for broad in (LookupError, KeyError, IndexError, ValueError, Exception):
+        assert broad not in app.exception_handlers
+
+
+@pytest.mark.parametrize(
+    ("exc", "status"),
+    [
+        (DataNotKnown("no VIX known as of 2026-01-02"), 404),
+        (BronzeSnapshotMissing("no bronze data for dataset 'vix'"), 404),
+        (OverlayDataMissing("no Cboe strategy indices known"), 404),
+        (NoCreditHistory("no credit history"), 404),
+        (BlobNotFound("no blob at 'ops/feedback/x.json'"), 404),
+        (UnreachableDeltaError("no strike has delta -0.6"), 422),
+        (InvalidPortfolio("a portfolio needs at least one leg"), 422),
+    ],
+    ids=lambda v: type(v).__name__ if isinstance(v, Exception) else str(v),
+)
+def test_each_refusal_answers_what_the_route_translators_send(exc: Exception, status: int) -> None:
+    """Same status, body and headers as ``HTTPException(status, str(exc))``,
+    so removing a translator in batch 7 changes no response."""
+    client = _copy_of_app_raising(exc)
+    handled = client.get("/raise")
+    translated = client.get(f"/translated/{status}")
+    assert handled.status_code == status
+    assert handled.json() == {"detail": str(exc)}
+    assert handled.content == translated.content
+    assert handled.headers == translated.headers
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        KeyError("close"),
+        LookupError("bare"),
+        IndexError("list index out of range"),
+        ValueError("bug"),
+    ],
+    ids=lambda e: type(e).__name__,
+)
+def test_a_stray_lookup_or_value_error_is_a_500(exc: Exception) -> None:
+    """A bug is a 500 with a logged traceback, never dressed up as a 404 or
+    422 because its type happens to be a ``LookupError`` or ``ValueError``."""
+    assert _copy_of_app_raising(exc).get("/raise").status_code == 500

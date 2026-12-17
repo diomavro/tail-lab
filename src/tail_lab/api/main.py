@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from tail_lab.api.coverage_routes import router as coverage_router
@@ -28,7 +29,11 @@ from tail_lab.api.putlab_routes import warm_leaderboard_daily
 from tail_lab.api.schemas import HealthResponse, VixStretchResponse
 from tail_lab.api.vol_surface_routes import router as vol_surface_router
 from tail_lab.config import get_settings
+from tail_lab.lake.blob_store import BlobNotFound
+from tail_lab.lake.store import DataNotKnown
 from tail_lab.observability import configure_logging, log_event
+from tail_lab.research.backtest.portfolio import InvalidPortfolio
+from tail_lab.research.backtest.strike_rule import UnreachableDeltaError
 from tail_lab.research.vix_stretch import compute_vix_stretch
 
 # Composition root: configure structured logging once for the whole app
@@ -61,6 +66,38 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="tail-lab API", lifespan=lifespan)
+
+#: The errors a route may let through as a refusal, and the status each gets
+#: (``docs/adr/0037`` Decision 2). Never a bare ``LookupError`` or
+#: ``ValueError``: either would turn a stray ``KeyError`` or ``ValueError``
+#: anywhere in the app into a 404 or 422, when a bug must be a 500. Until batch
+#: 7 removes the routes' own ``except LookupError``/``except ValueError``
+#: translators, those still answer first, with the same status and body.
+REFUSALS: dict[type[Exception], int] = {
+    DataNotKnown: 404,
+    BlobNotFound: 404,
+    UnreachableDeltaError: 422,
+    InvalidPortfolio: 422,
+}
+
+
+def _refusal(status: int) -> Callable[[Request, Exception], Awaitable[Response]]:
+    """A handler answering ``status`` with the body a route's
+    ``HTTPException(status, detail=str(exc))`` sends: ``{"detail": str(exc)}``."""
+
+    async def refuse(_: Request, exc: Exception) -> Response:
+        return JSONResponse(status_code=status, content={"detail": str(exc)})
+
+    return refuse
+
+
+def add_error_handlers(target: FastAPI) -> None:
+    """Register one handler per :data:`REFUSALS` entry on ``target``."""
+    for exc_type, status in REFUSALS.items():
+        target.add_exception_handler(exc_type, _refusal(status))
+
+
+add_error_handlers(app)
 
 app.add_middleware(
     CORSMiddleware,
