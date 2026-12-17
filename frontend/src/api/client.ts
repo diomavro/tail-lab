@@ -20,15 +20,10 @@ export interface FeedbackRecord {
   resolved_at: string | null
 }
 
-export class ApiError extends Error {
-  status: number
-
-  constructor(message: string, status: number) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-  }
-}
+// ApiError lives in http.ts (docs/adr/0038); re-exported until batch 3 moves
+// every fetcher there, so there is one class and `instanceof` holds everywhere.
+import { ApiError } from './http'
+export { ApiError }
 
 export async function fetchVixStretch(signal?: AbortSignal): Promise<VixStretchResponse> {
   const resp = await fetch('/api/vix/stretch', { signal })

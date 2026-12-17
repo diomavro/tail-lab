@@ -27,5 +27,7 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  // Vitest files run in node under tsconfig.test.json (docs/adr/0038).
+  "exclude": ["src/**/*.test.ts"]
 }
