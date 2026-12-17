@@ -58,11 +58,6 @@ logger = logging.getLogger("tail_lab.api.putlab.memory")
 RECORD_NOTIONAL = 1000.0
 
 
-# The rule's parameters are deps' shared aliases. The ticker is an
-# ``AssetQuery`` like every other route's; ``RuleSpec`` lower-cases it too, so
-# the memory address is the same either way.
-
-
 @router.post("/api/putlab/memory/record", dependencies=[RequireToken])
 def record_verdict(
     asset: AssetQuery,
@@ -74,6 +69,7 @@ def record_verdict(
     memory: MemoryDep,
     settings: SettingsDep,
 ) -> MemoryRecordResponse:
+    """``RuleSpec`` lower-cases the ticker too, so its case never moves the memory address."""
     try:
         verdict = compute_regime_verdict(
             store,

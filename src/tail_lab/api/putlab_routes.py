@@ -295,17 +295,16 @@ _OVERLAY_CACHE: RefreshingMemo[str, HedgeOverlayResponse] = RefreshingMemo(
 
 #: The contributions plan re-runs every rolling start at four yields (~2 s on
 #: PPUT's 40 years); it depends only on its parameters and the as-of date, at
-#: the replication cache's TTL. One memo per plan endpoint, each key leading
-#: with the endpoint's name. Plan inputs are free-form numbers, so these grow
-#: per keystroke: 128 each, the old shared cache's 256 between them.
-_BOOK_PLAN_CACHE: RefreshingMemo[tuple[str, PlanRequest, str], BookPlanResponse] = RefreshingMemo(
+#: the replication cache's TTL. One memo per plan endpoint. Plan inputs are
+#: free-form numbers, so these grow per keystroke: 128 each, the old shared cache's 256 between them.
+_BOOK_PLAN_CACHE: RefreshingMemo[tuple[PlanRequest, str], BookPlanResponse] = RefreshingMemo(
     name="plan.book",
     fresh_s=_REPLICATION_TTL_S,
     serve_stale_s=_REPLICATION_TTL_S,
     max_entries=128,
 )
 _MODEL_PLAN_CACHE: RefreshingMemo[
-    tuple[str, float, float, float, float, int, str], ModelPlanResponse
+    tuple[float, float, float, float, int, str], ModelPlanResponse
 ] = RefreshingMemo(
     name="plan.model",
     fresh_s=_REPLICATION_TTL_S,
@@ -1636,7 +1635,7 @@ def putlab_book_plan(
     if e0 + monthly <= 0:
         raise HTTPException(status_code=422, detail="a plan needs E0 or a monthly amount")
     request = PlanRequest(program, hedge_ratio, e0, monthly, comparator, horizon_years, start)
-    key = ("book", request, resolved.isoformat())
+    key = (request, resolved.isoformat())
     return _BOOK_PLAN_CACHE.get(key, lambda: _compute_book_plan(store, request, resolved))
 
 
@@ -1708,7 +1707,7 @@ def putlab_book_plan_model(
         raise HTTPException(
             status_code=422, detail=f"moneyness_pct must be one of {sorted(MEASURED_VOL_GAP)}"
         )
-    key = ("model", moneyness_pct, e0, monthly, put_share, horizon_years, resolved.isoformat())
+    key = (moneyness_pct, e0, monthly, put_share, horizon_years, resolved.isoformat())
     return _MODEL_PLAN_CACHE.get(
         key,
         lambda: _compute_model_plan(
