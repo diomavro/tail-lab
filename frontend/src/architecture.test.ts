@@ -20,7 +20,14 @@ import { describe, expect, test } from 'vitest'
  * do not apply inside components/ (the unmigrated remainder), and a migrated
  * folder may import from it only the shared leaves that have not reached
  * shared/ yet (SHARED_LEAVES), plus, for shell/ alone, any view whose surface
- * has not moved. Until batch 3, api/client.ts is exempt from rule 1.
+ * has not moved (components/putlab/views/). The root entry files (App.tsx,
+ * main.tsx) are not a folder and may import components/, since App.tsx renders
+ * the shell from there until batch 2 moves it. Until batch 3, api/client.ts is
+ * exempt from rule 1.
+ *
+ * The test-file exemption is wider than the ADR's (which names rule 1 only):
+ * api/http.test.ts imports vitest, which rule 2 read literally forbids, and
+ * this file's planted `import('./book/V')` would read as its own import.
  *
  * `violations` is pure over a { path: source } map, so each rule is tested on
  * a planted tree below as well as run over the real one.
@@ -98,8 +105,15 @@ export function importsOf(path: string, src: string): Import[] {
   return out
 }
 
-const top = (path: string): string => (path.includes('/') ? path.slice(0, path.indexOf('/')) : '')
+const FOLDERS: readonly string[] = ['api', 'shared', 'shell', 'content', 'components', ...SURFACES]
+/** The top folder of a src-relative path, '' for a root file. A bare folder
+ *  (`'../shell'`, an index import) is that folder, not a root file. */
+const top = (path: string): string => {
+  const seg = path.split('/')[0]!
+  return path.includes('/') || FOLDERS.includes(seg) ? seg : ''
+}
 const isSurface = (folder: string): boolean => (SURFACES as readonly string[]).includes(folder)
+const SHELL_VIEWS = 'components/putlab/views/'
 
 /** What is wrong with the tree, one readable line per offence. */
 export function violations(files: Record<string, string>): string[] {
@@ -122,8 +136,10 @@ export function violations(files: Record<string, string>): string[] {
       if (folder === 'api' && to !== 'api') found.push(`${at}; api/ imports only api/ (rule 2)`)
       if (to === null) continue
 
-      // Migration clause: from components/, only the shared leaves (shell/ may import anything).
-      if (to === 'components' && folder !== 'shell' && folder !== '' && !SHARED_LEAVES.includes(imp.target!)) {
+      // Migration clause: from components/, only the shared leaves (and, for shell/, the views).
+      const allowed =
+        SHARED_LEAVES.includes(imp.target!) || (folder === 'shell' && imp.target!.startsWith(SHELL_VIEWS))
+      if (to === 'components' && folder !== '' && !allowed) {
         found.push(`${at}; only shared leaves may be imported from components/ (migration clause)`)
       }
       // Rule 3.
@@ -252,6 +268,29 @@ describe('migration clause: from components/, shared leaves only', () => {
     expect(violations({ 'book/A.tsx': "import { V } from '../components/putlab/views/RegimeView'" })).toHaveLength(1)
     expect(violations({ 'shared/a.ts': "import { V } from '../components/putlab/PutLab'" })).toHaveLength(1)
     expect(violations({ 'shell/S.tsx': "import { V } from '../components/putlab/views/WorkspaceView'" })).toEqual([])
+  })
+  test('shell/ may import a leaf or a view, and nothing else, from components/', () => {
+    expect(violations({ 'shell/S.tsx': "import { fmtPrice } from '../components/putlab/format'" })).toEqual([])
+    expect(violations({ 'shell/S.tsx': "import { RankingStrip } from '../components/putlab/RankingStrip'" })).toHaveLength(1)
+  })
+})
+
+describe('a bare folder (an index import) is that folder', () => {
+  test('a surface importing ../shell or another surface by folder is caught', () => {
+    expect(violations({ 'book/A.ts': "import { x } from '../shell'" })).toHaveLength(1)
+    expect(violations({ 'book/A.ts': "import { x } from '../marks'" })).toHaveLength(1)
+  })
+  test('a root file importing ./book is caught; shared/ importing ../shell is caught', () => {
+    expect(violations({ 'App.tsx': "import { x } from './book'" })).toHaveLength(1)
+    expect(violations({ 'shared/a.ts': "import { x } from '../shell'" })).toHaveLength(1)
+  })
+  test("a .tsx importing a value from '../api' is caught under rule 5", () => {
+    expect(violations({ 'book/A.tsx': "import { fetchX } from '../api'" })).toEqual([
+      "book/A.tsx: imports '../api'; a .tsx imports only types from api/ (rule 5)",
+    ])
+  })
+  test('a root file is still a root file', () => {
+    expect(violations({ 'book/A.ts': "import { x } from '../main'" })).toHaveLength(1)
   })
 })
 
