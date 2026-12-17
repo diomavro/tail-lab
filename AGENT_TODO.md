@@ -2408,12 +2408,12 @@ new module near-complete, with a pinned synthetic case with a known answer
       main auto-deploys, so this is a production outage, not a slow page.
       The panel is for PX1/PX3's offline `make` targets.
 
-      **Build:** reuse `get_lake_store`, `_resolve_as_of`, `_snapshot`,
-      `_log_run`, and a `RefreshingMemo` (`api/memo.py`) built as a plain
-      TTL (`fresh_s == serve_stale_s`) with `max_entries` set, for the
-      (small) snapshot reads. Do not copy `_SWEEP_CACHE`: its bare-dict
-      shape is one of the four conventions `docs/adr/0037` retires. Query params:
-      `symbol`, `as_of` (optional; `_resolve_as_of` falls back to today's UTC
+      **Build:** take `LakeStoreDep`, `AsOfDep` and `AssetQuery` from
+      `api/deps.py`, reuse `_snapshot` and `_log_run`, and memoise with a
+      `RefreshingMemo` (`api/memo.py`) built as a plain TTL
+      (`fresh_s == serve_stale_s`) with `max_entries` set, like
+      `_SWEEP_CACHE` (a bare dict until ADR 0037 batch 4). Query params:
+      `symbol`, `as_of` (optional; `AsOfDep` falls back to today's UTC
       date, so tests must always pass it explicitly), `moneyness_pct` (the
       anchor, same meaning as the existing OOM control), and `tenor_days`
       (default 30: pick the expiry nearest it on the resolved session; the
@@ -2898,10 +2898,10 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       that `put_roll.trailing_realized_vol` computes. Share one helper. The
       reviewer also named `research/vrp.py`, but that one is deliberately
       zero-mean (its docstring), so it is a different estimator and stays.
-- [ ] **One `as_of` default (#185):** *Owned by `docs/adr/0037`
-      (`AsOfDep` in `api/deps.py`, batches 1, 2 and 4); do not pick it up
-      separately.* Batch 2 moved every route outside `putlab_routes.py` onto
-      `AsOfDep`; what is left is `putlab_routes._resolve_as_of` (batch 4).
+- [x] **One `as_of` default (#185):** *Done by `docs/adr/0037` batch 4.*
+      Every route resolves through `AsOfDep` (`api/deps.py`); `portfolio`,
+      whose date is in its body, resolves over the same `NowDep`, and the
+      daily warm takes the same `get_now`. `_resolve_as_of` is gone.
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from
       `metric_screen`, and `_returns` from `ranking`. Make them public.
@@ -3611,8 +3611,8 @@ ever go down.
       and `_roll_model_cycles` sit there instead); still worth a parameter-
       object pass on its own merits if a future PR touches that module.
 - [ ] **`api/putlab_routes.py`** — *superseded by `docs/adr/0037`, which is
-      the ADR this item asked for (the file is 1,634 lines as of
-      2026-12-16); its split is that ADR's batch 5. Do not pick it up
+      the ADR this item asked for (the file is 1,776 lines as of
+      2026-12-17, after batch 4); its split is that ADR's batch 5. Do not pick it up
       separately.* Original note: it was 669 lines, the largest module in the repo.
       Check whether it is still one thing before it becomes a god module; the
       flat `api/` layout is a documented deviation (`CLAUDE.md`) and splitting
