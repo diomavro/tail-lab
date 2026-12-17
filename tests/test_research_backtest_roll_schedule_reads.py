@@ -263,7 +263,7 @@ def _quoted(store: DeltaLakeStore, as_of: dt.date, top_k: int = TOP_K) -> Quoted
 
 
 def _marked(store: DeltaLakeStore, as_of: dt.date, top_k: int = TOP_K) -> MarkedScheduleRun:
-    return compute_marked_schedule(store, _ranking(), as_of=as_of, top_k=top_k, **SCREEN)
+    return compute_marked_schedule(store, _quoted(store, as_of, top_k))
 
 
 def _ids(store: DeltaLakeStore, day: dt.date) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -448,7 +448,6 @@ def test_a_chain_known_only_later_marks_nothing(tmp_path: Path) -> None:
     assert got.chain_snapshot_id is None
     assert got.marked.quote_session is None
     assert {leg.quote_status for leg in got.marked.legs} == {"not_collected"}
-    assert got.snapshot_ids == got.quoted.snapshot_ids
     # The later chain would quote spy.
     assert _marked(store, NEXT).marked.quoted_legs == 1
 
@@ -518,8 +517,9 @@ def test_an_ingest_during_a_read_does_not_change_what_is_cited(tmp_path: Path) -
     dividends._memo.clear()
     want = _marked(truth, later, top_k=1)
     assert (got.quoted.schedule, got.marked) == (want.quoted.schedule, want.marked)
-    assert got.snapshot_ids == want.snapshot_ids
-    assert all(f"@{DAY.isoformat()}#" in s for s in got.snapshot_ids), got.snapshot_ids
+    cited = (*got.quoted.snapshot_ids, got.chain_snapshot_id)
+    assert cited == (*want.quoted.snapshot_ids, want.chain_snapshot_id)
+    assert all(f"@{DAY.isoformat()}#" in str(s) for s in cited), cited
     assert got.quoted.log_fields(code_sha="x")["premium_dividend_snapshot"] == (
         truth.bronze_snapshot_id(TIINGO, DAY)
     )
@@ -622,4 +622,4 @@ def test_citing_the_reads_costs_no_extra_lake_call(
         run = _marked(store, DAY)
         costs.append(tuple(store.calls[k] for k in _COUNTED))
     assert costs == _COSTS[(tiingo, chain)]
-    assert len(run.snapshot_ids) == 4 + tiingo + chain
+    assert len(run.quoted.snapshot_ids) + (run.chain_snapshot_id is not None) == 4 + tiingo + chain

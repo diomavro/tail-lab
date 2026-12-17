@@ -103,12 +103,6 @@ class MarkedScheduleRun:
     marked: MarkedSchedule
     chain_snapshot_id: str | None
 
-    @property
-    def snapshot_ids(self) -> tuple[str, ...]:
-        """The quoted schedule's snapshots, then the chain's."""
-        chain = () if self.chain_snapshot_id is None else (self.chain_snapshot_id,)
-        return (*self.quoted.snapshot_ids, *chain)
-
     def log_fields(self) -> dict[str, object]:
         """The ``api.putlab.roll_schedule_marked`` line's fields, ending with
         the chain snapshot read (absent when none was known); the quoted
@@ -184,33 +178,14 @@ def compute_roll_schedule(
     return QuotedSchedule(schedule, notional, tuple(price_ids), tuple(dividend_ids))
 
 
-def compute_marked_schedule(
-    store: LakeStore,
-    ranked: Sequence[RankedAsset],
-    *,
-    as_of: dt.date,
-    notional: float,
-    top_k: int,
-    screen_moneyness_pct: float,
-    screen_tenor_weeks: float,
-    lookback_years: float,
-) -> MarkedScheduleRun:
-    """:func:`compute_roll_schedule`, then marked against the
-    ``option_chain_snapshot`` known on ``as_of`` (``marks.mark_schedule``).
+def compute_marked_schedule(store: LakeStore, quoted: QuotedSchedule) -> MarkedScheduleRun:
+    """``quoted`` (from :func:`compute_roll_schedule`) marked against the
+    ``option_chain_snapshot`` known on its ``as_of`` (``marks.mark_schedule``).
 
-    The chain is read after the schedule is built. With no chain known as of
-    the date (before the first sweep, or an ``as_of`` that predates it),
-    every leg marks ``not_collected``, which is the honest answer."""
-    quoted = compute_roll_schedule(
-        store,
-        ranked,
-        as_of=as_of,
-        notional=notional,
-        top_k=top_k,
-        screen_moneyness_pct=screen_moneyness_pct,
-        screen_tenor_weeks=screen_tenor_weeks,
-        lookback_years=lookback_years,
-    )
+    With no chain known as of the date (before the first sweep, or an
+    ``as_of`` that predates it), every leg marks ``not_collected``, which is
+    the honest answer."""
+    as_of = quoted.schedule.as_of
     try:
         read = store.read_bronze_snapshot_as_of(OPTION_CHAIN_DATASET, as_of)
     except LookupError:

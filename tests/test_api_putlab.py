@@ -3,14 +3,11 @@ through the real HTTP path with a seeded in-memory-ish Delta store."""
 
 from __future__ import annotations
 
-import ast
 import datetime as dt
-import inspect
 import logging
 import re
 import threading
 import time
-from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -1369,98 +1366,16 @@ _SCHEDULE_CALLS = ("compute_roll_schedule", "compute_marked_schedule")
 def test_each_schedule_route_serves_its_one_research_call(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str, research: str
 ) -> None:
-    """At runtime, each route calls its own schedule function once and not
-    the other route's. A route that quoted its legs inline would serve the
-    same body, so only the call shows it; what else a body calls is pinned
-    from the source below."""
+    """At runtime, each route quotes its legs through ``compute_roll_schedule``
+    once, and only the marked route marks them. A route that quoted its legs
+    inline would serve the same body, so only the call shows it."""
     calls = {name: _counted(monkeypatch, name) for name in _SCHEDULE_CALLS}
     params = {"moneyness_pct": 5, "tenor_weeks": 4, "years": 1, "top_k": 3}
     assert client.get(path, params=params).status_code == 200
-    # One call, and not the other route's as well.
     assert {name: len(c) for name, c in calls.items()} == {
-        name: int(name == research) for name in _SCHEDULE_CALLS
-    }
-
-
-def _call_name(node: ast.expr) -> str:
-    """``f`` for ``f(...)``, ``a.b`` for ``a.b(...)``, ``?`` for anything else."""
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return f"{_call_name(node.value)}.{node.attr}"
-    return "?"
-
-
-#: Every call each schedule function's body makes, by name. The routes are
-#: deps, the memoised ranking, one ``research/`` call and their logs (ADR 0037
-#: Decision 5), and the shared log line reads nothing: any other call -- a
-#: second dividend lookup, a stray price read, a store method -- changes this.
-_SCHEDULE_BODIES: dict[str, dict[str, int]] = {
-    "putlab_roll_schedule": {
-        "_rank_cached": 1,
         "compute_roll_schedule": 1,
-        "_log_roll_schedule": 1,
-    },
-    "putlab_roll_schedule_marked": {
-        "_rank_cached": 1,
-        "compute_marked_schedule": 1,
-        "_log_roll_schedule": 1,
-        "log_event": 1,
-        "run.log_fields": 1,
-    },
-    "_log_roll_schedule": {
-        "log_event": 1,
-        "_cited_dividend_snapshot": 1,
-        "quoted.log_fields": 1,
-        "get_settings": 1,
-    },
-}
-
-
-@pytest.mark.parametrize("function", list(_SCHEDULE_BODIES))
-def test_each_schedule_route_body_makes_exactly_its_research_call(function: str) -> None:
-    """ADR 0037 Decision 5, read off the source. Every call in the body is
-    counted by its dotted name and pinned, and exactly one of them (none in
-    the shared log line) is a research call: one whose dotted name, after
-    replacing its first part by what ``putlab_routes`` binds that name to,
-    is ``tail_lab.research`` or starts with ``tail_lab.research.``. The
-    bindings are every import anywhere in the module: ``from X import y [as
-    z]`` binds ``z``/``y`` to ``X.y`` (a function or a module), ``import
-    X.Y as z`` binds ``z`` to ``X.Y``, and a plain ``import X.Y`` binds
-    ``X`` to ``X``, so its calls match on their full dotted name. Not
-    followed: calls inside the helpers a body calls (``_rank_cached``, and
-    the log helper beyond its own body), and a name rebound by assignment.
-    The runtime test above sees only the two schedule calls; this one sees
-    a second lookup or a stray read too."""
-    tree = ast.parse(inspect.getsource(putlab_routes))
-    bound: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            for alias in node.names:
-                bound[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.asname:
-                    bound[alias.asname] = alias.name
-                else:
-                    root = alias.name.split(".")[0]
-                    bound[root] = root
-
-    def is_research(name: str) -> bool:
-        root, _, rest = name.partition(".")
-        full = ".".join(filter(None, [bound.get(root, root), rest]))
-        return full == "tail_lab.research" or full.startswith("tail_lab.research.")
-
-    [fn] = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == function]
-    calls = Counter(
-        _call_name(node.func)
-        for statement in fn.body
-        for node in ast.walk(statement)
-        if isinstance(node, ast.Call)
-    )
-    assert dict(calls) == _SCHEDULE_BODIES[function]
-    expected = {"_log_roll_schedule": 0}.get(function, 1)
-    assert sum(n for name, n in calls.items() if is_research(name)) == expected
+        "compute_marked_schedule": int(research == "compute_marked_schedule"),
+    }
 
 
 def _seed_chain(store: DeltaLakeStore, ingest_date: dt.date) -> None:

@@ -1057,7 +1057,7 @@ def putlab_roll_schedule_marked(
         years=years,
         resolved=resolved,
     )
-    run = compute_marked_schedule(
+    quoted = compute_roll_schedule(
         store,
         ranking.ranked,
         as_of=resolved,
@@ -1067,7 +1067,8 @@ def putlab_roll_schedule_marked(
         screen_tenor_weeks=tenor_weeks,
         lookback_years=years,
     )
-    _log_roll_schedule(ranking, run.quoted)
+    _log_roll_schedule(ranking, quoted)
+    run = compute_marked_schedule(store, quoted)
     log_event(logger, "api.putlab.roll_schedule_marked", **run.log_fields())
     return run.marked
 
