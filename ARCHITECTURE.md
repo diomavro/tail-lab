@@ -257,7 +257,7 @@ Rules, precisely. **Distinguish two different arrows:**
 | New data source | `ingestion/<source>.py` (adapter) + a schema in `contracts/<dataset>.py`. If the source needs an API key or account, add the setup step to `HUMAN_TODO.md`, not code that assumes it exists. |
 | New sensitivity metric | `research/metrics/<metric>.py`, registered with the backtest comparison; a test pinning a synthetic case with a known answer (`docs/STANDARDS.md`). |
 | New gold mart | None exists yet, and the first one needs its own ADR (`docs/adr/0037` §Rejected). It would go in `transforms/marts/<mart>.py`, with a `contracts/` module describing its output shape. |
-| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `shell/putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures, whose locators for tab content go through `openPanel(page)` (`e2e/panel.ts`). |
+| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/` and `marks/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `shell/putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures, whose locators for tab content go through `openPanel(page)` (`e2e/panel.ts`). |
 | New option-pricing implementation | A subclass of the `OptionPricer` ABC in `research/option_pricer.py`. Never change the interface's shape without an ADR (`docs/adr/0004`). |
 | New implied-vol surface analytic (forwards, smiles, no-arbitrage checks) | `research/vol_surface/` -- coordinates are log-forward moneyness `k = ln(K/F)` and total variance `w` (`docs/adr/0036`); a fit is never a certificate, so every diagnostic is evaluated on the observed range. |
 | New tail/strike-ladder analytic | `research/surface/<name>.py`. This package deliberately does **not** implement `OptionPricer`: it prices relative to an anchor and has no sigma, rate or clock (`docs/adr/0026`). |
@@ -294,7 +294,8 @@ Surface tabs and the Bake-off's headline. The dateline is a pure function,
 `shell/dateline.ts`, with Vitest cases. The footer's feedback form is
 `shell/FeedbackPanel.tsx`, its send an action on `useAction`
 (`shell/feedback.ts`). Each of the nine tabs has a view: in its surface's
-folder once ADR 0038 has moved it (`src/book/`'s `OverlayView` for the Book),
+folder once ADR 0038 has moved it (`src/book/`'s `OverlayView` for the Book,
+`src/marks/`'s `MarksView` for the Marks),
 else under `components/putlab/views/`, which the shell imports under the
 migration clause below (the Workspace's ranking strip
 sorts by fragility or by best return, `docs/adr/0028` 2026-10-11 amendment). `ParamRail` is the *only*
@@ -328,7 +329,7 @@ in.
 
 A moved surface reads through **`shared/useResource`** (ADR 0038 Decision 2).
 A resource (`defineResource` in `shared/resource.ts`, defined in the surface's
-own `.ts` module, as `book/resources.ts` does) is a keyed read with a bounded
+own `.ts` module, as `book/resources.ts` and `marks/resources.ts` do) is a keyed read with a bounded
 LRU of successful responses, kept for the page session, and an in-flight
 table whose aborts are reference-counted. Each component reads through its
 own handle, which debounces a key change, lets the latest key win, keeps a
@@ -338,9 +339,12 @@ each with the HTTP status and the server's message. `shared/useAction` is the
 same for a button-driven run: a new run aborts the previous one, nothing else
 does. The state machine has no React and is tested in node
 (`shared/resource.test.ts`); the hooks are thin adapters, covered by e2e. Reads
-not moved yet still use their old wiring: `StrikeBuild` and `MarksChart` run
-their own fetch effect, `NameSignals` and `NameCoverage` use `useRead.ts`, and
-the Portfolio and the Bake-off fetch on a button.
+not moved yet still use their old wiring: `StrikeBuild` runs its own fetch
+effect, `NameSignals` and `NameCoverage` use `useRead.ts`, and the Portfolio
+and the Bake-off fetch on a button. `NameCoverage` (the Workspace's) still
+mounts the Marks tab's `marks/MarksChart`, a crossing ADR 0038's batch 11
+resolves; the two homes share the chart's resource, so a name read in one is
+a cache hit in the other.
 
 **Visited tabs stay mounted** (ADR 0038 Decision 4). The shell renders each
 tab opened so far inside React's `<Activity>`, visible when it is the open tab
