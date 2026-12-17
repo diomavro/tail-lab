@@ -257,7 +257,7 @@ Rules, precisely. **Distinguish two different arrows:**
 | New data source | `ingestion/<source>.py` (adapter) + a schema in `contracts/<dataset>.py`. If the source needs an API key or account, add the setup step to `HUMAN_TODO.md`, not code that assumes it exists. |
 | New sensitivity metric | `research/metrics/<metric>.py`, registered with the backtest comparison; a test pinning a synthetic case with a known answer (`docs/STANDARDS.md`). |
 | New gold mart | None exists yet, and the first one needs its own ADR (`docs/adr/0037` §Rejected). It would go in `transforms/marts/<mart>.py`, with a `contracts/` module describing its output shape. |
-| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/` and `marks/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `shell/putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures, whose locators for tab content go through `openPanel(page)` (`e2e/panel.ts`). |
+| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/`, `marks/` and `surface/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `shell/putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures, whose locators for tab content go through `openPanel(page)` (`e2e/panel.ts`). |
 | New option-pricing implementation | A subclass of the `OptionPricer` ABC in `research/option_pricer.py`. Never change the interface's shape without an ADR (`docs/adr/0004`). |
 | New implied-vol surface analytic (forwards, smiles, no-arbitrage checks) | `research/vol_surface/` -- coordinates are log-forward moneyness `k = ln(K/F)` and total variance `w` (`docs/adr/0036`); a fit is never a certificate, so every diagnostic is evaluated on the observed range. |
 | New tail/strike-ladder analytic | `research/surface/<name>.py`. This package deliberately does **not** implement `OptionPricer`: it prices relative to an anchor and has no sigma, rate or clock (`docs/adr/0026`). |
@@ -274,7 +274,7 @@ and `postJson` hold the ok-check and the only cast from a response body to a
 type, and a non-2xx response throws `ApiError(message, status, detail)`, whose
 `message` is the server's own `detail` when it sent one. The fetchers and their
 response types are in one module per backend router as `docs/adr/0038` moves
-them (`api/book.ts` so far); the rest are still in `api/client.ts`, which keeps
+them (`api/book.ts`, `api/marks.ts` and `api/surface.ts` so far); the rest are still in `api/client.ts`, which keeps
 its own `fetch` calls until ADR 0038's batch 3 moves them onto `http.ts`. The
 types are mirrored by hand from the backend's pydantic response models, which
 live where the backend defines them: `api/schemas.py` (6 of the 23 fetchers'
@@ -289,13 +289,15 @@ opened so far, the sheet and the layout measurement, and hosts the tabs;
 `TabNav.tsx`, `tabs.ts` (the tab list and `TabId`), `rail.ts`, `ParamRail.tsx`
 and `putlab.css` sit beside it. Its reads are in `shell/reads.ts`, because a
 `.tsx` may import only types from `api/`: the market-wide reads (universe,
-regimes, VIX stretch) and the cached reads behind the Workspace, Regime and
-Surface tabs and the Bake-off's headline. The dateline is a pure function,
+regimes, VIX stretch), the cached reads behind the Workspace and Regime tabs
+and the Bake-off's headline, and the Surface tab's two reads (resources defined in `surface/resources.ts`),
+the session one of which the dateline prints too. The dateline is a pure function,
 `shell/dateline.ts`, with Vitest cases. The footer's feedback form is
 `shell/FeedbackPanel.tsx`, its send an action on `useAction`
 (`shell/feedback.ts`). Each of the nine tabs has a view: in its surface's
 folder once ADR 0038 has moved it (`src/book/`'s `OverlayView` for the Book,
-`src/marks/`'s `MarksView` for the Marks),
+`src/marks/`'s `MarksView` for the Marks, `src/surface/`'s `SurfaceView` for
+the Surface),
 else under `components/putlab/views/`, which the shell imports under the
 migration clause below (the Workspace's ranking strip
 sorts by fragility or by best return, `docs/adr/0028` 2026-10-11 amendment). `ParamRail` is the *only*
@@ -321,7 +323,10 @@ seen once in a session never refetches. Keying a resource on the whole control
 object instead of its real deps is the mistake to avoid — it refetches the
 sweep when only the strike moved. Their state type, `ResourceState`, is in
 `shared/` so a moved surface can take it as a prop; `components/putlab/PutLab.tsx`
-re-exports it for the two files open PRs edit, until batch 3. The market-wide
+re-exports it for the two files open PRs edit, until batch 3. The Surface
+tab's two reads are on `useResource` (below), still read by the shell and gated
+to the open tab; the dateline prints the Surface's session only for the key it
+was read for (`sessionShown`). The market-wide
 reads are on `useResource` (below) and are read once per page session: a failed
 regimes read is an error on the Regime tab, never a "Loading" that does not
 end, and the rail falls back to its built-in names while the universe is not
@@ -329,7 +334,7 @@ in.
 
 A moved surface reads through **`shared/useResource`** (ADR 0038 Decision 2).
 A resource (`defineResource` in `shared/resource.ts`, defined in the surface's
-own `.ts` module, as `book/resources.ts` and `marks/resources.ts` do) is a keyed read with a bounded
+own `.ts` module, as `book/resources.ts`, `marks/resources.ts` and `surface/resources.ts` do) is a keyed read with a bounded
 LRU of successful responses, kept for the page session, and an in-flight
 table whose aborts are reference-counted. Each component reads through its
 own handle, which debounces a key change, lets the latest key win, keeps a

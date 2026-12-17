@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { UniverseMember } from '../api/client'
 import { PUTLAB_DEFAULT_CONTROLS, type PutLabControls, type RankSort } from '../components/putlab/types'
 import { WorkspaceView } from '../components/putlab/views/WorkspaceView'
+import { sessionShown } from '../surface/resources'
 import { datelineRows, namesAsset as tabNamesAsset } from './dateline'
 import { FeedbackPanel } from './FeedbackPanel'
 import { ParamRail } from './ParamRail'
@@ -43,7 +44,7 @@ const PortfolioView = lazy(() => import('../components/putlab/views/PortfolioVie
 const MarksView = lazy(() => import('../marks/MarksView').then((m) => ({ default: m.MarksView })))
 const RegimeView = lazy(() => import('../components/putlab/views/RegimeView').then((m) => ({ default: m.RegimeView })))
 const OverlayView = lazy(() => import('../book/OverlayView').then((m) => ({ default: m.OverlayView })))
-const SurfaceView = lazy(() => import('../components/putlab/views/SurfaceView').then((m) => ({ default: m.SurfaceView })))
+const SurfaceView = lazy(() => import('../surface/SurfaceView').then((m) => ({ default: m.SurfaceView })))
 
 /** A chunk that fails to load (a deploy replaced its hashed file while the
  *  page was open, or the network dropped) throws out of Suspense; without a
@@ -186,18 +187,16 @@ export function PutLab() {
 
   const same = (a: string) => a.toLowerCase() === controls.asset.toLowerCase()
   // A read is shown only for the name it was made for: for one debounce after
-  // a name change the previous name's payload is still 'ready'.
-  const sv =
-    tab === 'surface' && surface.status === 'ready' && same(surface.data.asset) ? surface.data.surface : null
+  // a name change the previous name's payload is still 'ready'. The Surface's
+  // read carries its key, so it is shown only for the rail's name, anchor and
+  // tenor (sessionShown).
+  const session = tab === 'surface' ? sessionShown(surface, controls) : null
+  const sv = session ? session.surface : null
   const btHere = tab === 'workspace' && bt && same(bt.asset) ? bt : null
   // Only a read this tab shows: the backtest's on the Workspace, the chain
   // session's on the Surface. Elsewhere the backtest read is gated off and
   // would be the last Workspace run's.
-  const asOf = btHere
-    ? btHere.as_of
-    : sv && surface.status === 'ready'
-      ? surface.data.as_of
-      : null
+  const asOf = btHere ? btHere.as_of : session ? session.as_of : null
   const namesAsset = tabNamesAsset(tab)
 
   const dateline = useMemo(

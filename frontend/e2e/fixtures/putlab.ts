@@ -25,12 +25,12 @@ import type {
   PutLabLeaderboardResponse,
   RegimeTimelineView,
   RegimeVerdictResponse,
-  SurfaceResponse,
   SweepResponse,
   UniverseMember,
   VixStretchResponse,
   StrikePreview,
 } from '../../src/api/client'
+import type { SurfaceResponse } from '../../src/api/surface'
 
 export const NOTIONAL = 1000
 

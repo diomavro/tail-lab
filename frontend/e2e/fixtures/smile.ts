@@ -1,5 +1,5 @@
 // /api/putlab/vol-surface payloads for the Surface tab's Smile section.
-import type { SmileSlice, VolSurfaceResponse } from '../../src/api/client'
+import type { SmileSlice, VolSurfaceResponse } from '../../src/api/surface'
 
 const svi = { a: 0.004, b: 0.05, rho: -0.7, m: 0.02, sigma: 0.1 }
 

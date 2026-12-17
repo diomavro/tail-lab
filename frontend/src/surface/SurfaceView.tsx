@@ -1,20 +1,39 @@
 import { useState, type ReactNode } from 'react'
 import type {
   VolSurfaceResponse,
-  SurfaceAnchorReading,
   SurfaceReading,
   SurfaceRealised,
   SurfaceResponse,
   SurfaceRung,
-} from '../../../api/client'
-import { dots, logTicks, poly, tickText, type Label, type Pt } from '../../../shared/chart'
-import { ChartLabels } from '../../../shared/ChartLabels'
-import { fmtFixed } from '../format'
+} from '../api/surface'
+import { fmtFixed } from '../components/putlab/format'
+import { Th } from '../components/putlab/Th'
+import type { PutLabControls } from '../components/putlab/types'
+import { dots, logTicks, poly, tickText, type Label, type Pt } from '../shared/chart'
+import { ChartLabels } from '../shared/ChartLabels'
+import type { ReadState } from '../shared/resource'
+import { StatK } from '../shared/StatK'
+import {
+  LH,
+  LW,
+  MAX_RUNGS,
+  PX0,
+  PX1,
+  PY0,
+  PY1,
+  anchorWhy,
+  anchorWords,
+  finitePositive,
+  gapNote,
+  insideSpread,
+  money,
+  onsetMeasured,
+  oomOf,
+  strikeAxis,
+  survivalAt,
+} from './reading'
+import { shownSmile, shownSurface, smiles, surfaceSession } from './resources'
 import { SmileSection } from './SmileSection'
-import type { ResourceState } from '../../../shared/resourceState'
-import type { PutLabControls } from '../types'
-import { StatK } from '../../../shared/StatK'
-import { Th } from '../Th'
 
 /* The Surface: the market's implied tail index beside the realised one.
  *
@@ -28,24 +47,11 @@ import { Th } from '../Th'
  * of 1.6 or a $40 put must land on the plot, not off it.
  */
 
-/** Rungs drawn: the Surface is one screen, so the ladder is capped. */
-const MAX_RUNGS = 8
-
 const refused = (reason: string | null | undefined) => (
   <span className="pl-refused" title={reason ?? undefined}>
     REFUSED{reason ? ` — ${reason}` : ''}
   </span>
 )
-
-const finitePositive = (x: number | null | undefined): x is number =>
-  x != null && Number.isFinite(x) && x > 0
-
-/** The anchor's distance below spot, as the rail states it. */
-const oomOf = (strike: number, spot: number) => Math.round((1 - strike / spot) * 100)
-
-/** The reason an anchor has no implied alpha, from the deepest place it says. */
-const anchorWhy = (a: SurfaceAnchorReading | undefined, fallback: string) =>
-  a?.fit?.refusal ?? a?.refusal ?? fallback
 
 // ------------------------------------------------------------ alpha figures --
 
@@ -57,12 +63,6 @@ function Figure({ k, children, note }: { k: string; children: ReactNode; note: s
       <div className="pl-fig-note">{note}</div>
     </div>
   )
-}
-
-function gapNote(gap: number): string {
-  if (gap > 0) return 'Implied minus realised: the market prices a thinner tail than history shows'
-  if (gap < 0) return 'Implied minus realised: the market prices a fatter tail than history shows'
-  return 'Implied minus realised: the market prices the tail history shows'
 }
 
 function AlphaFigures({ s }: { s: SurfaceReading }) {
@@ -103,21 +103,6 @@ function AlphaFigures({ s }: { s: SurfaceReading }) {
 }
 
 // -------------------------------------------------------------- alpha chart --
-
-/** One anchor's reading in words: the chart's accessible name and, for a
- *  refusal, the visible reason the chart has no room to print. */
-function anchorWords(r: SurfaceAnchorReading, spot: number) {
-  const a = r.fit?.alpha ?? null
-  const c = r.ceiling?.alpha ?? null
-  return {
-    name: `K ${r.strike.toFixed(0)} · ${oomOf(r.strike, spot)}% OOM`,
-    alpha: a == null ? `α REFUSED — ${anchorWhy(r, 'no fit')}` : `α ${a.toFixed(2)}`,
-    ceiling:
-      c == null ? `ceiling REFUSED — ${r.ceiling?.refusal ?? r.ceiling_reason ?? 'no ceiling'}` : `ceiling ${c.toFixed(2)}`,
-    short: `${a == null ? 'α refused' : `α ${a.toFixed(2)}`} · ${c == null ? 'ceiling refused' : `ceiling ${c.toFixed(2)}`}`,
-    refused: a == null || c == null,
-  }
-}
 
 function AlphaChart({ s, narrow }: { s: SurfaceReading; narrow: boolean }) {
   const rows = s.anchors.readings
@@ -222,38 +207,6 @@ function AlphaChart({ s, narrow }: { s: SurfaceReading; narrow: boolean }) {
 }
 
 // ------------------------------------------------------------- ladder chart --
-
-const LW = 560
-const LH = 280
-// Room on the left for a tick label such as "0.005" at a phone's scale.
-const PX0 = 66
-const PX1 = 544
-const PY0 = 14
-const PY1 = 240
-
-/** x for each rung by strike, descending left to right (deeper is right), with
- *  half a step of air at each end; and the column each rung owns for hover. */
-function strikeAxis(rungs: SurfaceRung[]) {
-  const ks = rungs.map((r) => r.strike)
-  const kmax = Math.max(...ks)
-  const kmin = Math.min(...ks)
-  const pad = rungs.length > 1 ? (kmax - kmin) / (2 * (rungs.length - 1)) : 1
-  const X = (k: number) => PX0 + ((kmax + pad - k) / (kmax - kmin + 2 * pad)) * (PX1 - PX0)
-  const xs = ks.map(X)
-  const cols = xs.map((x, i) => {
-    const left = i === 0 ? PX0 : (xs[i - 1]! + x) / 2
-    const right = i === xs.length - 1 ? PX1 : (x + xs[i + 1]!) / 2
-    return { x: left, w: right - left }
-  })
-  return { X, xs, cols }
-}
-
-/** A rung whose Paretan price sits inside the market's own bid-ask cannot be
- *  told apart from the market: its IV ratio is not distinguishable from 1. */
-const insideSpread = (r: SurfaceRung) =>
-  r.bid != null && r.ask != null && r.paretan_price >= r.bid && r.paretan_price <= r.ask
-
-const money = (x: number | null) => (x == null ? 'none' : x.toFixed(2))
 
 function LadderChart({ rungs }: { rungs: SurfaceRung[] }) {
   const [hover, setHover] = useState<number | null>(null)
@@ -433,17 +386,6 @@ function TailLadder({ s }: { s: SurfaceReading }) {
 
 // ---------------------------------------------------------- survival chart --
 
-/** Survival of the loss curve at ``x``, read off the stepped empirical curve. */
-function survivalAt(points: [number, number][], x: number): number | null {
-  const sorted = [...points].sort((a, b) => a[0] - b[0])
-  let y: number | null = null
-  for (const [px, py] of sorted) {
-    if (px > x) break
-    y = py
-  }
-  return y
-}
-
 function SurvivalChart({ s }: { s: SurfaceReading }) {
   const realised = s.realised
   const gross = (realised?.survival_gross?.points ?? []).filter(([x, y]) => finitePositive(x) && finitePositive(y))
@@ -522,9 +464,6 @@ function SurvivalChart({ s }: { s: SurfaceReading }) {
     </>
   )
 }
-
-/** Whether the onset is a measurement: a flat plateau and an accepted alpha. */
-const onsetMeasured = (r: SurfaceRealised) => r.onset != null && r.is_flat === true && r.alpha != null
 
 function RealisedCaveat({ realised }: { realised: SurfaceRealised }) {
   return (
@@ -620,16 +559,21 @@ function SurfaceCaveat({ s }: { s: SurfaceReading }) {
 // -------------------------------------------------------------------- view --
 
 export function SurfaceView({
-  surface,
-  smile,
+  surface: read,
+  smile: smileRead,
   controls,
   narrow,
 }: {
-  surface: ResourceState<SurfaceResponse>
-  smile: ResourceState<VolSurfaceResponse>
+  surface: ReadState<SurfaceResponse>
+  smile: ReadState<VolSurfaceResponse>
   controls: PutLabControls
   narrow: boolean
 }) {
+  // Only the controls' own key may be shown under the rail's name: the
+  // previous key's failure, and the previous name's smiles, show as loading
+  // until this key's read settles (resources.ts says why the two differ).
+  const surface = shownSurface(read, surfaceSession.key(controls))
+  const smile = shownSmile(smileRead, smiles.key(controls))
   const head = (
     <div>
       <h2 className="pl-view-title">Surface</h2>
@@ -654,7 +598,7 @@ export function SurfaceView({
       </div>
     )
   }
-  if (surface.status === 'no-data') {
+  if (surface.status === 'absent') {
     return (
       <div className="pl-surface">
         {head}

@@ -3,47 +3,18 @@
 // as its refusal in words -- never a blank or a zero, which would pass for a
 // measurement.
 import type { ReactNode } from 'react'
-import type { SmileSlice, SviParams, VolSurfaceResponse } from '../../../api/client'
-import { dots, poly, tickText, type Label, type Pt } from '../../../shared/chart'
-import { ChartLabels } from '../../../shared/ChartLabels'
-import type { ResourceState } from '../../../shared/resourceState'
-import { Th } from '../Th'
+import type { SmileSlice, VolSurfaceResponse } from '../api/surface'
+import { Th } from '../components/putlab/Th'
+import { dots, poly, tickText, type Label, type Pt } from '../shared/chart'
+import { ChartLabels } from '../shared/ChartLabels'
+import type { ReadState } from '../shared/resource'
+import { days, forwardWords, num, pct, pickSlices, rrPts, sviVol } from './smile'
 
-/** Tenors (days) the chart draws, nearest available slice to each. */
-const CHART_TENORS = [30, 90, 180]
 const SERIES = [
   { line: 'pl-c-line', dot: 'pl-c-ink', key: 'pl-key-line' },
   { line: 'pl-c-loss', dot: 'pl-c-dot-mag', key: 'pl-key-loss' },
   { line: 'pl-c-bs', dot: 'pl-c-dot-muted', key: 'pl-key-dash' },
 ]
-
-const days = (s: SmileSlice) => Math.round(s.t_years * 365.25)
-const pct = (v: number | null, d = 1) => (v == null ? '—' : `${(v * 100).toFixed(d)}%`)
-const num = (v: number | null, d = 2) => (v == null ? '—' : v.toFixed(d))
-
-function sviVol(p: SviParams, k: number, t: number): number {
-  const x = k - p.m
-  const w = p.a + p.b * (p.rho * x + Math.sqrt(x * x + p.sigma * p.sigma))
-  return Math.sqrt(Math.max(w, 0) / t)
-}
-
-function pickSlices(slices: SmileSlice[]): SmileSlice[] {
-  const fitted = slices.filter((s) => s.fit !== null && s.points.length > 0)
-  const out: SmileSlice[] = []
-  for (const target of CHART_TENORS) {
-    const best = fitted.reduce<SmileSlice | null>(
-      (acc, s) => (acc === null || Math.abs(days(s) - target) < Math.abs(days(acc) - target) ? s : acc),
-      null,
-    )
-    if (best && !out.includes(best)) out.push(best)
-  }
-  return out
-}
-
-function forwardWords(s: SmileSlice): string {
-  if (s.forward_source === 'parity') return 'parity'
-  return s.forward_source === 'carry_q0' ? 'carry, q unknown' : 'carry'
-}
 
 function checks(s: SmileSlice): ReactNode {
   if (s.refusal)
@@ -142,7 +113,7 @@ function SmileChart({ chosen, narrow }: { chosen: SmileSlice[]; narrow: boolean 
   )
 }
 
-export function SmileSection({ smile, narrow }: { smile: ResourceState<VolSurfaceResponse>; narrow: boolean }) {
+export function SmileSection({ smile, narrow }: { smile: ReadState<VolSurfaceResponse>; narrow: boolean }) {
   const head = (
     <div>
       <h3>Smile</h3>
@@ -236,7 +207,7 @@ export function SmileSection({ smile, narrow }: { smile: ResourceState<VolSurfac
                   </td>
                   <td>{pct(s.atm_vol)}</td>
                   <td>{num(s.atm_skew)}</td>
-                  <td>{s.risk_reversal_25 == null ? '—' : `${(s.risk_reversal_25 * 100).toFixed(1)} pts`}</td>
+                  <td>{rrPts(s.risk_reversal_25)}</td>
                   <td>{checks(s)}</td>
                 </tr>
               ))}

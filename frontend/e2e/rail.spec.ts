@@ -395,6 +395,25 @@ test('the dateline never pairs a new name with the previous name’s chain', asy
   expect(text).not.toContain('$1000.00')
 })
 
+test('the dateline never pairs a new anchor with the previous anchor’s chain', async ({ page }) => {
+  // The same name at another strike: the payload's name still matches the
+  // rail's, so only the read's key (the anchor in it) can keep the previous
+  // anchor off the dateline. Hold the 10% read open, as above.
+  await page.route(
+    (url) => url.pathname === '/api/putlab/surface' && url.searchParams.get('moneyness_pct') === '10',
+    () => {},
+  )
+  await page.goto('/')
+  await page.getByRole('tab', { name: 'Surface' }).click()
+  const dateline = page.locator('.pl-dateline')
+  await expect(dateline).toContainText('K 930')
+  await rail(page).getByRole('radiogroup', { name: 'Strike presets' }).getByText('10%').click()
+  // Read once, inside the debounce, for the reason above.
+  const text = (await dateline.textContent()) ?? ''
+  expect(text).not.toContain('K 930')
+  expect(text).not.toContain('$1000.00')
+})
+
 test('the switch back to side by side needs room to spare, so a scrollbar cannot toggle it', async ({ page }) => {
   // A classic scrollbar (~15px) appears on the taller wide page and goes on the
   // shorter narrow one; one threshold flipped the layout every frame. Content
