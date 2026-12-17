@@ -99,6 +99,37 @@ test('keeps the feedback route reachable from the footer', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Send feedback' })).toBeEnabled()
 })
 
+test('a sent note clears the box and says so; typing again clears the word', async ({ page }) => {
+  const footer = page.locator('.pl-footer')
+  const sent = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/feedback')
+  await page.getByLabel('Feedback').fill('  the sweep legend is unclear ')
+  await page.getByRole('radio', { name: /Big-picture/ }).check()
+  await page.getByRole('button', { name: 'Send feedback' }).click()
+  // The note goes trimmed, with the kind picked.
+  expect((await sent).postDataJSON()).toEqual({ text: 'the sweep legend is unclear', kind: 'big_picture' })
+  await expect(footer.getByText('Saved.')).toBeVisible()
+  await expect(page.getByLabel('Feedback')).toHaveValue('')
+  // "Saved." describes the note just sent, not the one now being written.
+  await page.getByLabel('Feedback').fill('and the tape')
+  await expect(footer.getByText('Saved.')).toHaveCount(0)
+})
+
+test('a failed send keeps the note and says why, until the reader edits it', async ({ page }) => {
+  // Registered after the mock, so it answers first.
+  await page.route(
+    (url) => url.pathname === '/api/feedback',
+    (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"boom"}' }),
+  )
+  await page.getByLabel('Feedback').fill('the sweep legend is unclear')
+  await page.getByRole('button', { name: 'Send feedback' }).click()
+  const alert = page.locator('.pl-footer').getByRole('alert')
+  await expect(alert).toHaveText('POST /api/feedback failed: 500')
+  await expect(page.getByLabel('Feedback')).toHaveValue('the sweep legend is unclear')
+  await expect(page.getByRole('button', { name: 'Send feedback' })).toBeEnabled()
+  await page.getByLabel('Feedback').fill('the sweep legend is unclear, on the plate')
+  await expect(alert).toHaveCount(0)
+})
+
 test('sets every ranged figure with a true minus, never a hyphen', async ({ page }) => {
   // U+2212 is what the rest of the page already uses (fmtDollar, fmtPct), and a
   // hyphen next to it in the same column is visibly shorter and sits lower. Any
