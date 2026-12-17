@@ -171,7 +171,7 @@ def test_the_log_fields_carry_the_result(store: DeltaLakeStore) -> None:
         "has_ohlcv": True,
         "has_tiingo": True,
         "quotes_collected": True,
-        "snapshot_ids": list(result.snapshot_ids),
+        "snapshots": ";".join(result.snapshot_ids),
     }
 
 

@@ -258,3 +258,29 @@ def test_present_never_exceeds_expected(client: TestClient) -> None:
         for row in body["ohlcv"] + body["tiingo_eod"] + body["vix"]:
             if row["sessions_expected"] is not None:
                 assert row["sessions_present"] <= row["sessions_expected"]
+
+
+def test_every_run_is_logged_with_what_it_read(
+    client: TestClient, store: RecordingStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``docs/STANDARDS.md`` §f: the run log names the name, the date, what
+    was found and every snapshot read, ``;``-joined as the other run logs
+    write them."""
+    with caplog.at_level("INFO", logger="tail_lab.api.coverage"):
+        assert (
+            client.get("/api/putlab/coverage/aapl", params={"as_of": DAY.isoformat()}).status_code
+            == 200
+        )
+    ids = ";".join(
+        [
+            store.bronze_snapshot_id("ohlcv_spy", DAY),
+            store.bronze_snapshot_id("ohlcv_aapl", DAY),
+            store.bronze_snapshot_id("tiingo_eod", DAY),
+            store.bronze_snapshot_id("vix", DAY),
+        ]
+    )
+    [line] = [r.getMessage() for r in caplog.records if "event=putlab.coverage " in r.getMessage()]
+    assert line.startswith(
+        f"event=putlab.coverage symbol=aapl as_of={DAY.isoformat()} has_ohlcv=true "
+        f"has_tiingo=true quotes_collected=true snapshots={ids} seconds="
+    ), line

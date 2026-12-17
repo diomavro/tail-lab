@@ -77,14 +77,15 @@ class NameCoverage:
     snapshot_ids: tuple[str, ...]
 
     def log_fields(self) -> dict[str, object]:
-        """The ``putlab.coverage`` log line's fields, in its order."""
+        """The ``putlab.coverage`` log line's fields, in its order; the ids
+        ``;``-joined as ``snapshots``, as the other run logs write them."""
         return {
             "symbol": self.coverage.symbol,
             "as_of": self.coverage.as_of,
             "has_ohlcv": self.has_ohlcv,
             "has_tiingo": self.has_tiingo,
             "quotes_collected": self.coverage.quotes_collected,
-            "snapshot_ids": list(self.snapshot_ids),
+            "snapshots": ";".join(self.snapshot_ids),
         }
 
 
