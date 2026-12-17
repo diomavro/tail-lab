@@ -23,7 +23,7 @@ import {
   type UniverseMember,
   type VixStretchResponse,
 } from '../api/client'
-import { fetchSurface, fetchVolSurface, type SurfaceResponse, type VolSurfaceResponse } from '../api/surface'
+import type { SurfaceResponse, VolSurfaceResponse } from '../api/surface'
 import { ApiError } from '../api/http'
 import {
   PUTLAB_DEFAULT_CONTROLS,
@@ -35,14 +35,16 @@ import {
 import { defineResource, type ReadState } from '../shared/resource'
 import type { ResourceState } from '../shared/resourceState'
 import { useResource } from '../shared/useResource'
+import { smiles, surfaceSession } from '../surface/resources'
 import type { TabId } from './tabs'
 
 /* The shell's reads (docs/adr/0038 batch 2). They moved here out of the
  * shell's .tsx, which may import only types from api/ (rule 5). The keys, the
  * read logic and the prefetch are as they were in PutLab.tsx: the cached reads
- * move onto useResource in batches 5 and 11, the prefetch onto `warm` in
- * batch 11. The three market-wide reads are on useResource already, so a
- * failed one is a state the page shows (B1). */
+ * move onto useResource in batch 11, the prefetch onto `warm` in batch 11. The
+ * three market-wide reads and the Surface tab's two (batch 5, defined in
+ * surface/resources.ts) are on useResource already, so a failed one is a
+ * state the page shows (B1). */
 
 // ---- The market-wide reads: they key off nothing in the controls.
 
@@ -84,8 +86,8 @@ export function useMarketReads(): MarketReads {
   }
 }
 
-// ---- The cached reads behind the Workspace, Regime and Surface tabs and the
-// Bake-off's headline.
+// ---- The cached reads behind the Workspace and Regime tabs and the
+// Bake-off's headline, and the Surface tab's reads.
 
 // A slider/number drag fires many onChange events per second -- wait for the
 // controls to settle before hitting the network.
@@ -107,8 +109,6 @@ const REGIME_VERDICT_CACHE = new Map<string, RegimeVerdictResponse>()
 const ACCURACY_CACHE = new Map<string, AccuracyResponse>()
 const RANKING_CACHE = new Map<string, PutLabLeaderboardResponse>()
 const SIGNAL_STRIP_CACHE = new Map<string, SignalTestResult>()
-const SURFACE_CACHE = new Map<string, SurfaceResponse>()
-const SMILE_CACHE = new Map<string, VolSurfaceResponse>()
 
 function cachePut<T>(cache: Map<string, T>, key: string, value: T): void {
   // Bounded LRU-ish: evict the oldest inserted key past the cap.
@@ -217,8 +217,8 @@ export interface ShellReads {
   ranking: ResourceState<PutLabLeaderboardResponse>
   signalStrip: ResourceState<SignalTestResult>
   signalHeadline: ResourceState<SignalTestResult>
-  surface: ResourceState<SurfaceResponse>
-  smile: ResourceState<VolSurfaceResponse>
+  surface: ReadState<SurfaceResponse>
+  smile: ReadState<VolSurfaceResponse>
 }
 
 /** The shell's cached reads at these controls, on this tab, and the prefetch
@@ -275,12 +275,9 @@ export function useShellReads(controls: PutLabControls, tab: TabId): ShellReads 
   const signalKey = onWorkspace ? 'strip' : null
   const headlineKey = tab === 'bakeoff' ? 'strip' : null
 
-  // The Surface reads one chain session, so it keys on the name and the anchor
-  // only (the OOM control IS the anchor); the tenor is the rail's weeks in days.
-  const surfaceKey =
-    tab === 'surface' ? JSON.stringify([controls.asset, controls.moneyness_pct, controls.tenor_weeks]) : null
-  // The Smile is the whole session's smiles, so it keys on the name alone.
-  const smileKey = tab === 'surface' ? controls.asset : null
+  // The Surface tab's two reads, keyed in surface/resources.ts: the chain
+  // session on the name and the anchor, the Smile on the name alone.
+  const onSurface = tab === 'surface'
 
   const btParams = {
     asset: controls.asset,
@@ -352,18 +349,14 @@ export function useShellReads(controls: PutLabControls, tab: TabId): ShellReads 
   const signalStrip = useCachedResource(SIGNAL_STRIP_CACHE, signalKey, fetchStripSignal, DEBOUNCE_MS)
   const signalHeadline = useCachedResource(SIGNAL_STRIP_CACHE, headlineKey, fetchStripSignal, DEBOUNCE_MS)
 
-  const surface = useCachedResource(
-    SURFACE_CACHE,
-    surfaceKey,
-    (s) =>
-      fetchSurface(
-        { asset: controls.asset, moneyness_pct: controls.moneyness_pct, tenor_days: controls.tenor_weeks * 7 },
-        s,
-      ),
-    DEBOUNCE_MS,
+  const surface = useResource(
+    surfaceSession,
+    onSurface
+      ? { asset: controls.asset, moneyness_pct: controls.moneyness_pct, tenor_weeks: controls.tenor_weeks }
+      : null,
+    { debounceMs: DEBOUNCE_MS },
   )
-
-  const smile = useCachedResource(SMILE_CACHE, smileKey, (s) => fetchVolSurface(controls.asset, s), DEBOUNCE_MS)
+  const smile = useResource(smiles, onSurface ? { asset: controls.asset } : null, { debounceMs: DEBOUNCE_MS })
 
   // Prefetch the preset rails after the primary read so a rail click is instant.
   // Bounded: the OOM presets at the current tenor + the tenor presets at the

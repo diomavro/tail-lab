@@ -95,7 +95,7 @@ def test_the_scanner_reads_the_tree() -> None:
     assert {
         "components/putlab/views/PitchView.tsx",
         "components/putlab/Ledger.tsx",
-        "components/putlab/views/SurfaceView.tsx",
+        "surface/SurfaceView.tsx",
         "book/LumpBook.tsx",
         "book/HoldSize.tsx",
     } <= names
