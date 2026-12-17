@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Activity, Component, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { UniverseMember } from '../api/client'
 import { PUTLAB_DEFAULT_CONTROLS, type PutLabControls, type RankSort } from '../components/putlab/types'
@@ -9,7 +9,7 @@ import { ParamRail } from './ParamRail'
 import './putlab.css'
 import { RAIL } from './rail'
 import { useMarketReads, useShellReads } from './reads'
-import { TAB_LABEL, type TabId } from './tabs'
+import { TAB_LABEL, TABS, type TabId } from './tabs'
 import { TabNav } from './TabNav'
 
 /* The workspace shell.
@@ -102,8 +102,13 @@ function readSheet(): Sheet {
 export function PutLab() {
   const [controls, setControls] = useState<PutLabControls>(PUTLAB_DEFAULT_CONTROLS)
   const [tab, setTab] = useState<TabId>('workspace')
-  // Lives here, not in the strip, so a tab round trip (which unmounts the
-  // Workspace) keeps the order. Not persisted: a fresh visit opens on
+  // Every tab opened so far. Each stays mounted, hidden by <Activity>, so a
+  // round trip keeps its state (docs/adr/0038 Decision 4); a tab never opened
+  // renders nothing, so its chunk still loads only on first use.
+  const [visited, setVisited] = useState<ReadonlySet<TabId>>(() => new Set<TabId>(['workspace']))
+  // Lives here, not in the strip. It predates <Activity>, which now keeps the
+  // Workspace's own state across a round trip too; moving it back would be
+  // churn (docs/adr/0038 Decision 4). Not persisted: a fresh visit opens on
   // fragility, not on the in-sample-best view.
   const [rankSort, setRankSort] = useState<RankSort>('fragility')
   const [sheet, setSheet] = useState<Sheet>(readSheet)
@@ -111,7 +116,10 @@ export function PutLab() {
   const wrapRef = useRef<HTMLDivElement>(null)
 
   const update = (patch: Partial<PutLabControls>) => setControls((c) => ({ ...c, ...patch }))
-  const openTab = setTab
+  const openTab = (t: TabId) => {
+    setTab(t)
+    setVisited((v) => (v.has(t) ? v : new Set([...v, t])))
+  }
 
   useEffect(() => {
     try {
@@ -304,15 +312,20 @@ export function PutLab() {
             />
           )}
 
-          <main className="pl-main" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} tabIndex={0}>
-            {tab === 'workspace' ? (
-              view(tab)
-            ) : (
-              // Keyed on the tab: one chunk that failed to load must not blank the others.
-              <ChunkBoundary key={tab}>
-                <Suspense fallback={<p className="pl-note">Loading…</p>}>{view(tab)}</Suspense>
-              </ChunkBoundary>
-            )}
+          <main className="pl-main">
+            {/* One panel per opened tab, in tab order. A hidden one is display:none
+                (so getByRole('tabpanel') finds only the open one) and its effects
+                are torn down: it keeps its state but reads nothing until shown. */}
+            {TABS.filter((t) => visited.has(t.id)).map(({ id }) => (
+              <Activity key={id} mode={tab === id ? 'visible' : 'hidden'}>
+                <div role="tabpanel" id={`panel-${id}`} aria-labelledby={`tab-${id}`} tabIndex={0}>
+                  {/* Each tab its own boundary: one chunk that failed to load must not blank the others. */}
+                  <ChunkBoundary>
+                    <Suspense fallback={<p className="pl-note">Loading…</p>}>{view(id)}</Suspense>
+                  </ChunkBoundary>
+                </div>
+              </Activity>
+            ))}
           </main>
         </div>
 
