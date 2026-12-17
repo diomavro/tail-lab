@@ -34,7 +34,6 @@ from tail_lab.research.backtest.index_leg import (
     _trailing_q,
     fee_in_force,
     index_leg_from,
-    is_measurable,
     latest_vintage_rates,
     measured_leg,
     read_rates,
@@ -329,10 +328,10 @@ def _seed_cboe_spx(store: DeltaLakeStore, ingest: dt.date, index: pd.DatetimeInd
 
 
 def _build(store: DeltaLakeStore, as_of: dt.date, *, spx: pd.Series) -> IndexLeg:
-    """The leg from the store's reads as of ``as_of``: SPY's Tiingo rows and,
-    for a measured leg, ``rates`` (the Book's own reads, in its order)."""
+    """The leg from the store's reads as of ``as_of``: SPY's Tiingo rows and
+    ``rates`` (the Book's own reads, in its order)."""
     spy = index_history(store, as_of)
-    rates = read_rates(store, as_of) if is_measurable(spy) else None
+    rates = read_rates(store, as_of)
     return index_leg_from(spy, spx, rates, as_of=as_of)
 
 

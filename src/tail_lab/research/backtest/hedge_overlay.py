@@ -34,14 +34,11 @@ served as ``OverlayWindow.sizing``.
 
 **What it reads** (:func:`compute_hedge_overlay`), each as of one date: the
 ``cboe_strategy`` partition, SPY's ``tiingo_eod`` rows
-(``dividends.index_history``) and, only for a measured leg, ``rates``. The
-:class:`HedgeOverlayRun` cites the Cboe partition by the id its read
-resolved, ``tiingo_eod`` by the id ``index_history``'s rows are memoised
-under (``dividends._read`` itself resolves that id and its frame
-separately; see ``AGENT_TODO.md``), and ``rates`` by the measured leg's own
-read. A fallback leg reads no rates, so there the rates id is a lookup of
-the partition known on the date (:func:`known_snapshot_id`), as the route
-has always cited it.
+(``dividends.index_history``) and ``rates``. The :class:`HedgeOverlayRun`
+cites the Cboe partition by the id its read resolved, ``tiingo_eod`` by the
+id ``index_history``'s rows are memoised under (``dividends._read`` itself
+resolves that id and its frame separately; see ``AGENT_TODO.md``), and
+``rates`` by its own read, which a fallback leg does not use.
 """
 
 from __future__ import annotations
@@ -58,7 +55,6 @@ from pydantic import BaseModel
 
 from tail_lab.contracts.cboe_strategy import DATASET as CBOE_STRATEGY_DATASET
 from tail_lab.contracts.cboe_strategy import STRATEGY_INDEX_CATALOGUE
-from tail_lab.contracts.rates import DATASET as RATES_DATASET
 from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.research.backtest.hedge_sizing import (
     MIN_MARGIN as MIN_MARGIN,
@@ -78,7 +74,6 @@ from tail_lab.research.backtest.index_leg import (
     LegTag,
     assumed_leg,
     index_leg_from,
-    is_measurable,
     read_rates,
 )
 from tail_lab.research.backtest.index_leg import (
@@ -503,18 +498,6 @@ def read_cboe_closes(store: LakeStore, as_of: dt.date) -> CboeCloses:
     return CboeCloses(spx, cboe, bronze.snapshot_id)
 
 
-def known_snapshot_id(store: LakeStore, dataset: str, as_of: dt.date) -> str | None:
-    """The id of ``dataset``'s partition known on ``as_of``, for a dataset
-    the result names but did not read; ``None`` when there is none. A
-    ``KeyError`` from the store is a bug and propagates."""
-    try:
-        return store.bronze_snapshot_id(dataset, as_of)
-    except KeyError:
-        raise
-    except LookupError:
-        return None
-
-
 def leg_name(key: LegTag | AssumedYieldTag) -> str:
     """A per-leg row's name on a log line: ``base``, ``conservative`` or
     ``q0.014`` (an assumed yield, in the fallback)."""
@@ -557,8 +540,7 @@ class HedgeOverlayRun:
     """The Book's hedge-ratio test and the partitions it was read from: the
     ``cboe_strategy`` id from the closes' read, the ``tiingo_eod`` id SPY's
     rows were read under (``None`` without a snapshot), and the ``rates``
-    id -- the partition the measured leg read, or, for a fallback leg that
-    reads no rates, the one known on the date (``None`` when there is none)."""
+    id from its read (``None`` when there is none)."""
 
     overlay: HedgeOverlayResult
     cboe_snapshot_id: str
@@ -628,9 +610,8 @@ class HedgeOverlayRun:
 def compute_hedge_overlay(store: LakeStore, *, as_of: dt.date) -> HedgeOverlayRun:
     """Read SPX and the programs point-in-time as of ``as_of`` and run the test.
 
-    Reads the ``cboe_strategy`` partition, SPY's ``tiingo_eod`` rows and,
-    only when those can carry the measured leg, ``rates``; every read is an
-    as-of read on ``as_of`` itself, so a partition ingested after it is never
+    Reads the ``cboe_strategy`` partition, SPY's ``tiingo_eod`` rows and
+    ``rates``; every read is an as-of read on ``as_of`` itself, so a partition ingested after it is never
     read.
 
     Raises :class:`OverlayDataMissing` when there is no Cboe snapshot or no
@@ -640,18 +621,11 @@ def compute_hedge_overlay(store: LakeStore, *, as_of: dt.date) -> HedgeOverlayRu
     closes = read_cboe_closes(store, as_of)
     programs = {s: closes.indices[s] for s in OVERLAY_PROGRAMS if s in closes.indices}
     spy = index_history(store, as_of)
-    if is_measurable(spy):
-        rates = read_rates(store, as_of)
-        rates_id = None if rates is None else rates.snapshot_id
-    else:
-        # An assumed leg reads no rates; the response still names the
-        # partition known on the date, as it always has.
-        rates = None
-        rates_id = known_snapshot_id(store, RATES_DATASET, as_of)
+    rates = read_rates(store, as_of)
     leg = index_leg_from(spy, closes.spx, rates, as_of=as_of)
     return HedgeOverlayRun(
         overlay=run_hedge_overlay(closes.spx, programs, as_of=as_of, leg=leg),
         cboe_snapshot_id=closes.snapshot_id,
         tiingo_snapshot_id=None if spy is None else spy.snapshot_id,
-        rates_snapshot_id=rates_id,
+        rates_snapshot_id=None if rates is None else rates.snapshot_id,
     )

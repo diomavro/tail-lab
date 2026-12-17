@@ -525,20 +525,6 @@ def read_rates(store: LakeStore, as_of: dt.date) -> BronzeSnapshot | None:
         return None
 
 
-def _measured_snapshot_id(spy: IndexHistory | None) -> str | None:
-    """SPY's ``tiingo_eod`` id when its rows can carry the measured leg (a
-    snapshot holding at least two SPY sessions), else ``None``."""
-    if spy is None or len(spy.rows) < 2:
-        return None
-    return spy.snapshot_id
-
-
-def is_measurable(spy: IndexHistory | None) -> bool:
-    """Whether :func:`index_leg_from` builds the measured leg from ``spy``.
-    Only a measured leg reads ``rates``."""
-    return _measured_snapshot_id(spy) is not None
-
-
 def index_leg_from(
     spy: IndexHistory | None,
     spx: pd.Series,
@@ -548,19 +534,18 @@ def index_leg_from(
 ) -> IndexLeg:
     """The index leg as known on ``as_of``, from what was read: measured from
     SPY's Tiingo rows (:func:`~tail_lab.research.dividends.index_history`)
-    when :func:`is_measurable`, else the labelled flat-yield fallback on
-    ``spx``. A measured leg's ``snapshot_ids`` cite the ``tiingo_eod``
+    when they hold at least two SPY sessions, else the labelled flat-yield
+    fallback on ``spx``, which ignores ``rates``. A measured leg's ``snapshot_ids`` cite the ``tiingo_eod``
     partition ``spy`` came from and, when given, the ``rates`` partition read
     (:func:`read_rates`); a fallback leg cites none."""
     spx = spx[spx.index <= pd.Timestamp(as_of)]
-    tiingo_id = _measured_snapshot_id(spy)
-    if spy is None or tiingo_id is None:
+    if spy is None or spy.snapshot_id is None or len(spy.rows) < 2:
         if spy is None or spy.snapshot_id is None:
             reason = f"no {TIINGO_DATASET} snapshot known as of {as_of}"
         else:
             reason = f"no SPY history in {TIINGO_DATASET} as of {as_of}"
         return assumed_leg(spx, reason=reason)
-    ids = {TIINGO_DATASET: tiingo_id}
+    ids = {TIINGO_DATASET: spy.snapshot_id}
     frame: pd.DataFrame | None = None
     if rates is not None:
         frame = rates.frame

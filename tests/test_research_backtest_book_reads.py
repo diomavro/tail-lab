@@ -304,17 +304,14 @@ def test_nothing_is_known_before_the_first_cboe_partition(tmp_path: Path, call: 
 # --- citations --------------------------------------------------------------------
 
 
-def test_an_assumed_leg_reads_no_rates_and_cites_the_rates_known(tmp_path: Path) -> None:
-    """Without Tiingo the overlay's leg is assumed and reads no rates; its
-    response still names the rates partition known on the date, as it always
-    has: DAY's, with a partition on either side. The plan reads rates for its
-    T-bill comparator and cites that read."""
-    store = _CountingStore(tmp_path)
+def test_an_assumed_leg_cites_the_rates_it_read(tmp_path: Path) -> None:
+    """Without Tiingo the leg is assumed and ignores rates, but both calls
+    still read them and cite that read: DAY's, with a partition on either
+    side. The plan uses it for its T-bill comparator."""
+    store = DeltaLakeStore(tmp_path)
     for day in (EARLY, DAY, NEXT):
         _seed(store, day, (CBOE, RATES))
-    store.read.clear()
     overlay = _overlay(store)
-    assert RATES not in store.read
     assert overlay.overlay.dividend.source == "assumed"
     assert (overlay.tiingo_snapshot_id, overlay.rates_snapshot_id) == (
         None,
@@ -323,23 +320,6 @@ def test_an_assumed_leg_reads_no_rates_and_cites_the_rates_known(tmp_path: Path)
     plan = _plan(store)
     assert plan.rates_snapshot_id == store.bronze_snapshot_id(RATES, DAY)
     assert {o.key: o.available for o in plan.plan.comparators}["bills"]
-
-
-def test_a_store_bug_citing_the_fallbacks_rates_fails_loudly(tmp_path: Path) -> None:
-    """The fallback's rates id is a lookup (``known_snapshot_id``). A
-    ``KeyError`` there is a store bug, not an absent partition: it must
-    propagate, never become a null citation beside a 200."""
-
-    class Broken(DeltaLakeStore):
-        def bronze_snapshot_id(self, dataset: str, as_of: dt.date) -> str:
-            if dataset == RATES:
-                raise KeyError("store bug")
-            return super().bronze_snapshot_id(dataset, as_of)
-
-    store = Broken(tmp_path)
-    _seed(store, DAY, (CBOE, RATES))
-    with pytest.raises(KeyError, match="store bug"):
-        _overlay(store)
 
 
 def test_tiingo_without_spy_is_cited_beside_an_assumed_leg(tmp_path: Path) -> None:
@@ -604,9 +584,9 @@ _COUNTED = ("open", "add_actions", "partition", "columns")
 _COSTS: dict[tuple[str, tuple[str, ...]], list[tuple[int, int, int, int]]] = {
     ("overlay", (CBOE, TIINGO, RATES)): [(3, 3, 2, 1), (0, 0, 0, 0)],
     ("overlay", (CBOE, TIINGO)): [(3, 3, 1, 1), (1, 1, 0, 0)],
-    ("overlay", (CBOE, "qqq", RATES)): [(3, 3, 1, 1), (0, 0, 0, 0)],
+    ("overlay", (CBOE, "qqq", RATES)): [(3, 3, 2, 1), (0, 0, 0, 0)],
     ("overlay", (CBOE, "qqq")): [(3, 3, 1, 1), (1, 1, 0, 0)],
-    ("overlay", (CBOE, RATES)): [(3, 3, 1, 0), (1, 1, 0, 0)],
+    ("overlay", (CBOE, RATES)): [(3, 3, 2, 0), (1, 1, 0, 0)],
     ("overlay", (CBOE,)): [(3, 3, 1, 0), (2, 2, 0, 0)],
     ("overlay", (TIINGO, RATES)): [(1, 1, 0, 0), (1, 1, 0, 0)],
     ("plan", (CBOE, TIINGO, RATES)): [(3, 3, 2, 1), (0, 0, 0, 0)],
@@ -624,7 +604,8 @@ _COSTS: dict[tuple[str, tuple[str, ...]], list[tuple[int, int, int, int]]] = {
 #: ``_snapshot`` for each id the response names). Each second lookup was free
 #: when it succeeded and cost one more open each time it re-ran a failed
 #: resolve (no rates, no Tiingo); the plan's leg also re-resolved a missing
-#: rates. Every count above is equal or lower.
+#: rates. Every count above is equal or lower, except the partition reads in
+#: ``_FALLBACK_RATES_READ``.
 _BASE_COSTS: dict[tuple[str, tuple[str, ...]], list[tuple[int, int, int, int]]] = {
     ("overlay", (CBOE, TIINGO, RATES)): [(3, 3, 2, 1), (0, 0, 0, 0)],
     ("overlay", (CBOE, TIINGO)): [(4, 4, 1, 1), (2, 2, 0, 0)],
@@ -645,11 +626,17 @@ _BASE_COSTS: dict[tuple[str, tuple[str, ...]], list[tuple[int, int, int, int]]] 
     ("model", (VIX,)): [(1, 1, 0, 0), (1, 1, 0, 0)],
 }
 
+#: The overlay's fallback leg now reads the rates it cites (one cold partition
+#: read, the plan's cost on the same lake) instead of looking up their id.
+_FALLBACK_RATES_READ = {("overlay", (CBOE, "qqq", RATES)), ("overlay", (CBOE, RATES))}
+
 
 def test_the_costs_pinned_are_no_higher_than_before_the_move() -> None:
     assert _COSTS.keys() == _BASE_COSTS.keys()
     for key, runs in _COSTS.items():
-        for got, base in zip(runs, _BASE_COSTS[key], strict=True):
+        for run, (got, base) in enumerate(zip(runs, _BASE_COSTS[key], strict=True)):
+            if key in _FALLBACK_RATES_READ and run == 0:
+                base = (*base[:2], base[2] + 1, base[3])
             assert all(g <= b for g, b in zip(got, base, strict=True)), (key, got, base)
 
 
