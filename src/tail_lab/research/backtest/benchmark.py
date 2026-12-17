@@ -12,7 +12,7 @@ Point-in-time: the benchmark is read through ``put_roll.load_asof_prices_cited``
 an as-of read on the one date given, so a partition ingested after ``as_of``
 is never read. The OHLCV id cited is the one that read resolved; the panel id
 is the one the splice consulted (see ``quote_fills.with_panel_prehistory_cited``
-for the one window in which it can trail the panel it scanned).
+for when it can trail the panel it scanned).
 """
 
 from __future__ import annotations

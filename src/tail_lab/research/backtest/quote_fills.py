@@ -887,9 +887,11 @@ def with_panel_prehistory_cited(
     seam accepted it (it was read), or ``None`` when no panel was consulted
     (no panel for ``symbol``, or ``prices`` empty). It is the id
     :func:`_panel_spot` resolved and memoises the spot under, so no second
-    lookup is needed to cite it. On a memo miss ``_panel_spot`` resolves the
-    relation it scans a second time, uncached, so an ingest landing between
-    the two can leave the id one partition behind the spot it scanned.
+    lookup is needed to cite it. That id comes through the store's 45 s
+    resolve cache, while on a memo miss ``_panel_spot`` resolves the relation
+    it scans again, uncached; so after an ingest inside that window the id
+    can trail the spot it scanned, by one partition or more
+    (``AGENT_TODO.md``).
     """
     symbol = symbol.lower()
     found = _panel_spot(store, symbol, as_of) if not prices.empty else None
