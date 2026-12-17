@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { BookDividendBasis, BookPlanParams, LegKey, ModelPlanParams } from '../../../api/client'
-import { fmtFixed } from '../format'
+import type { BookDividendBasis, BookPlanParams, LegKey, ModelPlanParams } from '../api/book'
+import { fmtFixed } from '../components/putlab/format'
 
 // Formatters and the input debounce shared by the Book's two plan sources.
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { BookPlanResponse } from '../src/api/client'
+import type { BookPlanResponse } from '../src/api/book'
 import { BOOK_PLAN, BOOK_PLAN_BILLS_REFUSED } from './fixtures/book-plan'
 import { MODEL_PLAN } from './fixtures/model-plan'
 import { apiRequests, mockPutLabApi } from './fixtures/mock-api'

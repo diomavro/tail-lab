@@ -1,8 +1,8 @@
-import type { HedgeOverlayResponse, OverlayWindow, ProgramOverlay, SizingAnswer } from '../../../api/client'
-import { dots, poly, type Label, type Pt } from '../chart'
-import { ChartLabels } from '../ChartLabels'
-import { ConceptInfo } from '../ConceptInfo'
-import { Th } from '../Th'
+import type { HedgeOverlayResponse, OverlayWindow, ProgramOverlay, SizingAnswer } from '../api/book'
+import { dots, poly, type Label, type Pt } from '../components/putlab/chart'
+import { ChartLabels } from '../components/putlab/ChartLabels'
+import { ConceptInfo } from '../components/putlab/ConceptInfo'
+import { Th } from '../components/putlab/Th'
 import { bp, inWords, pct } from './planFormat'
 
 /* "How much to hold": the Book's answer to the question its title asks, per

@@ -4,7 +4,7 @@
 // 2026-10-02, default plan (5% OTM, all of $500/month on puts, $10,000
 // start, 10-year horizon). Only the provenance ids are fake.
 
-import type { ModelPlanResponse } from '../../src/api/client'
+import type { ModelPlanResponse } from '../../src/api/book'
 
 export const MODEL_PLAN: ModelPlanResponse = {
   "cboe_snapshot": "cboe_strategy@2026-10-02",

@@ -610,7 +610,7 @@ def test_the_page_knows_the_no_bills_reason_by_its_served_text() -> None:
     """The Book's caveats say "needs T-bill rates" only for this exact served
     reason and show any other (an unmeasured ``y``) as served; if the two
     texts drift apart, a lake without T-bills would stop saying so."""
-    plan_format = Path(__file__).parents[1] / "frontend/src/components/putlab/views/planFormat.ts"
+    plan_format = Path(__file__).parents[1] / "frontend/src/book/planFormat.ts"
     assert f"export const NO_BILLS_REASON = '{_NO_BILLS}'" in plan_format.read_text()
 
 

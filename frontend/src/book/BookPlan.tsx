@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
+import { ApiError } from '../api/http'
 import {
-  ApiError,
   fetchBookPlan,
   type BookPlanParams,
   type BookPlanResponse,
   type ComparatorOption,
-} from '../../../api/client'
+} from '../api/book'
 import { COMPARATOR_BUTTONS, legSource, NO_BILLS_REASON, pct, usd, useDebounced } from './planFormat'
 import { PlanVerdict } from './PlanVerdict'
 

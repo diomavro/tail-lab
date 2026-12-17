@@ -6,12 +6,12 @@ import type {
   OverlayOutcome,
   OverlayWindow,
   ProgramOverlay,
-} from '../../../api/client'
-import { dots, poly, type Label, type Pt } from '../chart'
-import { ChartLabels } from '../ChartLabels'
-import { fmtFixed } from '../format'
+} from '../api/book'
+import { dots, poly, type Label, type Pt } from '../components/putlab/chart'
+import { ChartLabels } from '../components/putlab/ChartLabels'
+import { fmtFixed } from '../components/putlab/format'
 import { HoldSize } from './HoldSize'
-import { Th } from '../Th'
+import { Th } from '../components/putlab/Th'
 import { inWords, legName, type LumpMetric } from './planFormat'
 
 /* The Book, lump sum: one panel per program and window, the growth (or CAGR

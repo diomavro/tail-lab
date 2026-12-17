@@ -19,7 +19,7 @@
 // * hedgeOverlayWithoutRates() -- the measured payload as a lake without
 //   rates serves it: the base leg only, and every size withheld.
 
-import type { HedgeOverlayResponse } from '../../src/api/client'
+import type { HedgeOverlayResponse } from '../../src/api/book'
 
 export const HEDGE_OVERLAY: HedgeOverlayResponse = {
   "cboe_snapshot": "cboe_strategy@2026-10-02",

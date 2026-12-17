@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ApiError, fetchModelPlan, type ModelPlanParams, type ModelPlanResponse } from '../../../api/client'
+import { ApiError } from '../api/http'
+import { fetchModelPlan, type ModelPlanParams, type ModelPlanResponse } from '../api/book'
 import { pct, usd, useDebounced } from './planFormat'
 import { PlanVerdict } from './PlanVerdict'
 

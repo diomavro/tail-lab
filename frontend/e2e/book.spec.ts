@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { HedgeOverlayResponse, OverlayWindow } from '../src/api/client'
+import type { HedgeOverlayResponse, OverlayWindow } from '../src/api/book'
 import { HEDGE_OVERLAY } from './fixtures/hedge-overlay'
 import { mockPutLabApi } from './fixtures/mock-api'
 
