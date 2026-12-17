@@ -48,11 +48,12 @@ import pandas as pd
 from pydantic import BaseModel
 
 from tail_lab.contracts.cboe_strategy import DATASET as CBOE_STRATEGY_DATASET
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import BronzeSnapshot, LakeStore
 from tail_lab.research.backtest.contribution_plan import (
     PlanArm,
     PlanWindow,
     RollingSummary,
+    plan_outcome_fields,
     summarize,
     xirr,
 )
@@ -403,6 +404,36 @@ def run_model_plan(
     return ModelPlanResult(**base, window=window, rolling=rolling, refusal=None)
 
 
+@dataclass(frozen=True)
+class ModelPlanRun:
+    """The model plan and the partitions it was read from: the
+    ``cboe_strategy`` id SPX came from and the ``vix`` id that priced every
+    put, each from its own read."""
+
+    plan: ModelPlanResult
+    cboe_snapshot_id: str
+    vix_snapshot_id: str
+
+    def log_fields(self, *, code_sha: str) -> dict[str, object]:
+        """The ``api.putlab.book_plan_model`` line's fields, in the order the
+        route logs them. ``code_sha`` is the deploy's, which ``research/``
+        cannot read."""
+        plan = self.plan
+        return {
+            "as_of": plan.as_of,
+            "cboe_snapshot": self.cboe_snapshot_id,
+            "vix_snapshot": self.vix_snapshot_id,
+            "code_sha": code_sha,
+            "moneyness_pct": plan.moneyness_pct,
+            "vol_gap": plan.accuracy.vol_gap,
+            "e0": plan.e0,
+            "monthly": plan.monthly,
+            "put_share": plan.put_share,
+            "horizon_years": plan.horizon_years,
+            **plan_outcome_fields(plan),
+        }
+
+
 def compute_model_plan(
     store: LakeStore,
     *,
@@ -412,27 +443,28 @@ def compute_model_plan(
     monthly: float,
     horizon_years: int,
     put_share: float = 1.0,
-) -> ModelPlanResult:
-    """Read SPX (Cboe) and the VIX point-in-time and run the model plan.
+) -> ModelPlanRun:
+    """Read SPX (Cboe) and the VIX point-in-time as of ``as_of`` and run the
+    model plan; a partition ingested after ``as_of`` is never read.
 
     Raises :class:`OverlayDataMissing` when either is absent; a store bug
     (``KeyError``) propagates.
     """
-    reads: dict[str, pd.DataFrame] = {}
+    reads: dict[str, BronzeSnapshot] = {}
     for dataset in (CBOE_STRATEGY_DATASET, "vix"):
         try:
-            reads[dataset] = store.read_bronze_as_of(dataset, as_of)
+            reads[dataset] = store.read_bronze_snapshot_as_of(dataset, as_of)
         except KeyError:
             raise
         except LookupError as exc:
             raise OverlayDataMissing(f"no {dataset} known as of {as_of.isoformat()}") from exc
-    cboe = reads[CBOE_STRATEGY_DATASET]
+    cboe = reads[CBOE_STRATEGY_DATASET].frame
     rows = cboe[cboe["index_symbol"] == UNDERLYING_SYMBOL]
     if rows.empty:
         raise OverlayDataMissing(f"no {UNDERLYING_SYMBOL} rows in the snapshot known as of {as_of}")
     spx = series_from(rows, date_col="trade_date", value_col="close")
-    vix = series_from(reads["vix"], date_col="date", value_col="close")
-    return run_model_plan(
+    vix = series_from(reads["vix"].frame, date_col="date", value_col="close")
+    plan = run_model_plan(
         spx,
         vix,
         as_of=as_of,
@@ -441,4 +473,9 @@ def compute_model_plan(
         monthly=monthly,
         horizon_years=horizon_years,
         put_share=put_share,
+    )
+    return ModelPlanRun(
+        plan=plan,
+        cboe_snapshot_id=reads[CBOE_STRATEGY_DATASET].snapshot_id,
+        vix_snapshot_id=reads["vix"].snapshot_id,
     )

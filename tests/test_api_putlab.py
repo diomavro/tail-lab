@@ -23,8 +23,8 @@ from tail_lab.api.main import app
 from tail_lab.api.memo import RefreshingMemo, reset_all
 from tail_lab.contracts.ohlcv import dataset_id
 from tail_lab.contracts.options_expiry import dataset_id as options_expiry_dataset_id
-from tail_lab.lake.store import DeltaLakeStore
-from tail_lab.research.backtest.hedge_overlay import HedgeOverlayResult
+from tail_lab.lake.store import BronzeSnapshot, DeltaLakeStore
+from tail_lab.research.backtest.hedge_overlay import HedgeOverlayRun
 from tail_lab.research.backtest.metric_screen import MetricScreenComparison
 from tail_lab.research.backtest.signal_test import SignalTestResult
 from tail_lab.research.backtest.walk_forward import (
@@ -1688,11 +1688,8 @@ def test_hedge_overlay_lets_a_store_bug_fail_loudly(error: Exception) -> None:
     relabelled as an empty lake (KeyError is a LookupError, hence the test)."""
 
     class BrokenStore:
-        def read_bronze_as_of(self, dataset: str, as_of: dt.date) -> pd.DataFrame:
+        def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> BronzeSnapshot:
             raise error
-
-        def bronze_snapshot_id(self, dataset: str, as_of: dt.date) -> str:
-            raise LookupError(dataset)
 
     reset_all()
     app.dependency_overrides[get_lake_store] = lambda: BrokenStore()
@@ -1712,9 +1709,9 @@ def test_hedge_overlay_logs_an_undefined_ratio_as_undefined_not_absent(
     _seed_cboe(store, dt.datetime.now(dt.UTC).date())
     real = putlab_routes.compute_hedge_overlay
 
-    def undefined_ratio(*args: object, **kwargs: object) -> HedgeOverlayResult:
+    def undefined_ratio(*args: object, **kwargs: object) -> HedgeOverlayRun:
         result = real(*args, **kwargs)  # type: ignore[arg-type]
-        for program in result.programs:
+        for program in result.overlay.programs:
             for w in program.windows:
                 w.best_weight_risk_adjusted = None
                 w.outcome_risk_adjusted = None

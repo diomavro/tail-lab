@@ -406,7 +406,7 @@ def test_a_stale_feed_clips_the_full_history_window() -> None:
 
 def test_a_store_bug_is_not_reported_as_an_absent_snapshot() -> None:
     class BrokenStore:
-        def read_bronze_as_of(self, dataset: str, as_of: dt.date) -> pd.DataFrame:
+        def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> object:
             raise KeyError("typo in the store")
 
     with pytest.raises(KeyError, match="typo in the store"):
@@ -450,7 +450,7 @@ def test_compute_reads_every_program_over_both_windows(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
     ingest = dt.date(2017, 6, 30)
     _seed(store, ingest, ("SPX", *OVERLAY_PROGRAMS))
-    result = compute_hedge_overlay(store, as_of=ingest)
+    result = compute_hedge_overlay(store, as_of=ingest).overlay
     assert [p.index_symbol for p in result.programs] == list(OVERLAY_PROGRAMS)
     assert result.weights == list(WEIGHTS)
     assert result.dividend_yield == DEFAULT_DIVIDEND_YIELD
@@ -481,7 +481,7 @@ def test_a_program_missing_from_the_snapshot_is_named_not_dropped(tmp_path: Path
     store = DeltaLakeStore(tmp_path)
     ingest = dt.date(2017, 6, 30)
     _seed(store, ingest, ("SPX", "PPUT"))
-    result = compute_hedge_overlay(store, as_of=ingest)
+    result = compute_hedge_overlay(store, as_of=ingest).overlay
     assert [p.index_symbol for p in result.programs] == ["PPUT"]
     assert result.missing == {
         "PPUT3M": "not in the Cboe snapshot",
@@ -512,7 +512,7 @@ def test_a_window_the_lake_cannot_cover_is_reported_not_fatal(tmp_path: Path) ->
         for s in ("SPX", "PPUT")
     ]
     store.write_bronze("cboe_strategy", ingest, pd.concat(frames, ignore_index=True))
-    (program,) = compute_hedge_overlay(store, as_of=ingest).programs
+    (program,) = compute_hedge_overlay(store, as_of=ingest).overlay.programs
     assert [w.key for w in program.windows] == ["full"]
     assert "common trading days" in program.unavailable["cole"]
 

@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import BronzeSnapshot, DeltaLakeStore
 from tail_lab.research import dividends
 from tail_lab.research.backtest.hedge_overlay import run_hedge_overlay
 from tail_lab.research.backtest.index_leg import (
@@ -29,15 +29,18 @@ from tail_lab.research.backtest.index_leg import (
     MAX_EXTENSION_DAYS,
     SPY_LISTING,
     Y_UNMEASURED,
+    IndexLeg,
     LegTag,
     _trailing_q,
-    build_index_leg,
     fee_in_force,
+    index_leg_from,
+    is_measurable,
     latest_vintage_rates,
     measured_leg,
+    read_rates,
 )
 from tail_lab.research.backtest.index_replication import DAYS_PER_YEAR
-from tail_lab.research.dividends import IndexHistory, dividend_lookup
+from tail_lab.research.dividends import IndexHistory, dividend_lookup, index_history
 
 
 def spy_rows(
@@ -325,10 +328,18 @@ def _seed_cboe_spx(store: DeltaLakeStore, ingest: dt.date, index: pd.DatetimeInd
     )
 
 
+def _build(store: DeltaLakeStore, as_of: dt.date, *, spx: pd.Series) -> IndexLeg:
+    """The leg from the store's reads as of ``as_of``: SPY's Tiingo rows and,
+    for a measured leg, ``rates`` (the Book's own reads, in its order)."""
+    spy = index_history(store, as_of)
+    rates = read_rates(store, as_of) if is_measurable(spy) else None
+    return index_leg_from(spy, spx, rates, as_of=as_of)
+
+
 def test_build_falls_back_to_the_assumed_yield_without_tiingo(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
     index = pd.bdate_range("2010-01-04", "2012-12-31")
-    leg = build_index_leg(store, index[-1].date(), spx=_spx(index))
+    leg = _build(store, index[-1].date(), spx=_spx(index))
     assert leg.basis.source == "assumed" and leg.basis.assumed_yield == 0.019
     assert "no tiingo_eod snapshot" in (leg.basis.assumed_reason or "")
 
@@ -337,7 +348,7 @@ def test_build_falls_back_when_tiingo_has_no_spy(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
     index = pd.bdate_range("2010-01-04", "2012-12-31")
     store.write_bronze("tiingo_eod", index[-1].date(), spy_rows(index).assign(symbol="qqq"))
-    leg = build_index_leg(store, index[-1].date(), spx=_spx(index))
+    leg = _build(store, index[-1].date(), spx=_spx(index))
     assert leg.basis.source == "assumed"
     assert "no SPY history" in (leg.basis.assumed_reason or "")
 
@@ -352,11 +363,11 @@ def test_build_reads_tiingo_and_rates_point_in_time_and_cites_both(tmp_path: Pat
         ingest,
         rates_rows(pd.bdate_range("2009-01-02", ingest), first_vintage="2005-06-28", value=1.0),
     )
-    leg = build_index_leg(store, ingest, spx=_spx(index))
+    leg = _build(store, ingest, spx=_spx(index))
     assert leg.basis.source == "measured" and leg.conservative is not None
     assert set(leg.basis.snapshot_ids) == {"tiingo_eod", "rates"}
     # A day earlier, neither snapshot is known: the fallback, not a peek.
-    before = build_index_leg(store, ingest - dt.timedelta(days=1), spx=_spx(index))
+    before = _build(store, ingest - dt.timedelta(days=1), spx=_spx(index))
     assert before.basis.source == "assumed"
 
 
@@ -367,7 +378,16 @@ def test_a_store_bug_is_not_reported_as_absent_dividends() -> None:
 
     index = pd.bdate_range("2010-01-04", "2010-06-30")
     with pytest.raises(KeyError, match="missing column"):
-        build_index_leg(BrokenStore(), index[-1].date(), spx=_spx(index))  # type: ignore[arg-type]
+        _build(BrokenStore(), index[-1].date(), spx=_spx(index))  # type: ignore[arg-type]
+
+
+def test_a_store_bug_reading_rates_is_not_reported_as_absent_rates(tmp_path: Path) -> None:
+    class BrokenStore(DeltaLakeStore):
+        def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> BronzeSnapshot:
+            raise KeyError("missing column")
+
+    with pytest.raises(KeyError, match="missing column"):
+        read_rates(BrokenStore(tmp_path), dt.date(2010, 6, 30))
 
 
 def test_no_extension_when_spx_lacks_tiingos_last_session() -> None:
@@ -632,8 +652,8 @@ def test_the_book_reads_spy_through_the_one_tiingo_reader(
         return real(dataset, as_of, columns)
 
     monkeypatch.setattr(store, "read_bronze_columns_as_of", counting)
-    a = build_index_leg(store, index[-1].date(), spx=_spx(index))
-    b = build_index_leg(store, index[-1].date(), spx=_spx(index))
+    a = _build(store, index[-1].date(), spx=_spx(index))
+    b = _build(store, index[-1].date(), spx=_spx(index))
     dividend_lookup(store, "spy", index[-1].date())
     assert reads == ["tiingo_eod"]
     assert a.basis.source == b.basis.source == "measured"

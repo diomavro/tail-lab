@@ -2940,7 +2940,9 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       expires between the two and the re-resolve finds a partition ingested
       since (up to 45 s earlier, hidden by the cache), the memo stores the
       newer partition's frame under the older id, for `dividend_lookup` and
-      every backtest that prices dividends. Only a memo miss, and only an
+      every backtest that prices dividends, and for `index_history`: the
+      Book's index leg and the `tiingo_snapshot` its three routes cite
+      (ADR 0037 batch 6.5). Only a memo miss, and only an
       `as_of` on or after the new partition's date (in practice today), is
       exposed.
       **Fix:** read the frame and its id from one resolution, as

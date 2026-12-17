@@ -22,7 +22,7 @@ sense the letter means, when some interior ``w`` grows faster than both
 absent: it is a quoted price of tail protection, not a return series, and
 blending a price level is meaningless.
 
-**The unhedged leg** comes from :func:`~index_leg.build_index_leg`: SPY's
+**The unhedged leg** comes from :func:`~index_leg.index_leg_from`: SPY's
 measured total return, fee-adjusted, in two named legs (base and
 conservative) when ``tiingo_eod`` holds SPY -- windows then start no earlier
 than SPY's 1993 listing -- else the labelled flat-yield fallback, re-run at
@@ -31,6 +31,15 @@ leg; every leg's verdict is served beside it as ``legs``.
 
 **How much to hold** is :mod:`hedge_sizing`'s answer per program and window,
 served as ``OverlayWindow.sizing``.
+
+**What it reads** (:func:`compute_hedge_overlay`), each as of one date: the
+``cboe_strategy`` partition, SPY's ``tiingo_eod`` rows
+(``dividends.index_history``) and, only for a measured leg, ``rates``. The
+:class:`HedgeOverlayRun` cites the Cboe and rates partitions by the id their
+own reads resolved, and ``tiingo_eod`` by the id ``index_history``'s rows are
+memoised under -- never by a second lookup after the reads
+(``dividends._read`` itself resolves that id and its frame separately; see
+``AGENT_TODO.md``).
 """
 
 from __future__ import annotations
@@ -38,6 +47,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
@@ -46,6 +56,7 @@ from pydantic import BaseModel
 
 from tail_lab.contracts.cboe_strategy import DATASET as CBOE_STRATEGY_DATASET
 from tail_lab.contracts.cboe_strategy import STRATEGY_INDEX_CATALOGUE
+from tail_lab.contracts.rates import DATASET as RATES_DATASET
 from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.research.backtest.hedge_sizing import (
     MIN_MARGIN as MIN_MARGIN,
@@ -58,11 +69,15 @@ from tail_lab.research.backtest.hedge_sizing import (
     size,
 )
 from tail_lab.research.backtest.index_leg import (
+    AssumedYieldTag,
     DividendBasis,
     IndexLeg,
     LegKey,
+    LegTag,
     assumed_leg,
-    build_index_leg,
+    index_leg_from,
+    is_measurable,
+    read_rates,
 )
 from tail_lab.research.backtest.index_leg import (
     total_return_levels as total_return_levels,
@@ -73,6 +88,7 @@ from tail_lab.research.backtest.index_replication import (
     UNDERLYING_SYMBOL,
     series_from,
 )
+from tail_lab.research.dividends import index_history
 
 #: The hedged programs blended against the S&P 500. Each is a total-return
 #: S&P 500 position plus a hedge, so a blend weight is a hedge ratio.
@@ -395,7 +411,7 @@ def run_hedge_overlay(
     ``as_of`` before the letter's window ends shows up as that window
     ``clipped``, never as a shorter test wearing the letter's label.
 
-    ``leg`` is the index leg (:func:`~index_leg.build_index_leg`); without one
+    ``leg`` is the index leg (:func:`~index_leg.index_leg_from`); without one
     the flat-yield fallback is built on ``spx`` at ``dividend_yield``. A
     measured leg starts at SPY's listing, so "full history" is asked for from
     the later of the program's first date and the leg's -- that clamp is the
@@ -449,14 +465,25 @@ def run_hedge_overlay(
     )
 
 
-def read_cboe_closes(store: LakeStore, as_of: dt.date) -> tuple[pd.Series, dict[str, pd.Series]]:
-    """SPX's close and every other Cboe index's, by symbol, known as of ``as_of``.
+@dataclass(frozen=True)
+class CboeCloses:
+    """SPX's closes and every other Cboe index's, by symbol, from one
+    ``cboe_strategy`` partition, and that partition's id."""
+
+    spx: pd.Series
+    indices: dict[str, pd.Series]
+    snapshot_id: str
+
+
+def read_cboe_closes(store: LakeStore, as_of: dt.date) -> CboeCloses:
+    """SPX's close and every other Cboe index's, by symbol, known as of
+    ``as_of``, with the id of the partition read (the same resolution).
 
     Raises :class:`OverlayDataMissing` when there is no Cboe snapshot or no
     SPX in it.
     """
     try:
-        bronze = store.read_bronze_as_of(CBOE_STRATEGY_DATASET, as_of)
+        bronze = store.read_bronze_snapshot_as_of(CBOE_STRATEGY_DATASET, as_of)
     except KeyError:
         # A LookupError subclass, but a store bug, not an absent snapshot.
         raise
@@ -466,22 +493,163 @@ def read_cboe_closes(store: LakeStore, as_of: dt.date) -> tuple[pd.Series, dict[
         ) from exc
     cboe = {
         str(sym): series_from(rows, date_col="trade_date", value_col="close")
-        for sym, rows in bronze.groupby("index_symbol")
+        for sym, rows in bronze.frame.groupby("index_symbol")
     }
     spx = cboe.pop(UNDERLYING_SYMBOL, None)
     if spx is None:
         raise OverlayDataMissing(f"no {UNDERLYING_SYMBOL} rows in the snapshot known as of {as_of}")
-    return spx, cboe
+    return CboeCloses(spx, cboe, bronze.snapshot_id)
 
 
-def compute_hedge_overlay(store: LakeStore, *, as_of: dt.date) -> HedgeOverlayResult:
+def known_snapshot_id(store: LakeStore, dataset: str, as_of: dt.date) -> str | None:
+    """The id of ``dataset``'s partition known on ``as_of``, for a dataset
+    the result names but did not read; ``None`` when there is none. A
+    ``KeyError`` from the store is a bug and propagates."""
+    try:
+        return store.bronze_snapshot_id(dataset, as_of)
+    except KeyError:
+        raise
+    except LookupError:
+        return None
+
+
+def leg_name(key: LegTag | AssumedYieldTag) -> str:
+    """A per-leg row's name on a log line: ``base``, ``conservative`` or
+    ``q0.014`` (an assumed yield, in the fallback)."""
+    return key.leg if isinstance(key, LegTag) else f"q{key.dividend_yield}"
+
+
+def _rck_interval(sizing: SizingAnswer) -> str:
+    """The drawdown bound's interval as ``lo-hi``, or ``none`` when no mix
+    meets it."""
+    lo, hi = sizing.drawdown.lo, sizing.drawdown.hi
+    return "none" if lo is None or hi is None else f"{lo:.6f}-{hi:.6f}"
+
+
+def _sizing_fields(sizing: SizingAnswer) -> list[tuple[str, object]]:
+    """The size the Book serves for one program and window, as log fields."""
+    return [
+        (
+            "recommended",
+            "withheld" if sizing.recommended_ratio is None else sizing.recommended_ratio,
+        ),
+        ("sizing_reason", sizing.reason),
+        ("w_star", sizing.w_star),
+        ("w_star_grid", sizing.w_star_grid),
+        ("g0", sizing.g0),
+        ("g_star", sizing.g_star),
+        ("margins", ",".join(f"{k}:{v:.6f}" for k, v in sizing.margin_by_leg.items())),
+        ("rck_interval", _rck_interval(sizing)),
+        ("w_rck", "none" if sizing.drawdown.w_rck is None else sizing.drawdown.w_rck),
+        (
+            "rck_meets",
+            "withheld"
+            if sizing.drawdown.recommended_meets is None
+            else sizing.drawdown.recommended_meets,
+        ),
+    ]
+
+
+@dataclass(frozen=True)
+class HedgeOverlayRun:
+    """The Book's hedge-ratio test and the partitions it was read from: the
+    ``cboe_strategy`` id from the closes' read, the ``tiingo_eod`` id SPY's
+    rows were read under (``None`` without a snapshot), and the ``rates``
+    id -- the partition the measured leg read, or, for a fallback leg that
+    reads no rates, the one known on the date (``None`` when there is none)."""
+
+    overlay: HedgeOverlayResult
+    cboe_snapshot_id: str
+    tiingo_snapshot_id: str | None
+    rates_snapshot_id: str | None
+
+    def log_fields(self, *, code_sha: str) -> dict[str, object]:
+        """The ``api.putlab.hedge_overlay`` line's fields, in the order the
+        route logs them. ``code_sha`` is the deploy's, which ``research/``
+        cannot read."""
+        overlay = self.overlay
+        basis = overlay.dividend
+        return {
+            "as_of": overlay.as_of,
+            "cboe_snapshot": self.cboe_snapshot_id,
+            "tiingo_snapshot": self.tiingo_snapshot_id or "none",
+            "rates_snapshot": self.rates_snapshot_id or "none",
+            "code_sha": code_sha,
+            "dividend_source": basis.source,
+            "dividend_yield": (
+                "measured" if overlay.dividend_yield is None else overlay.dividend_yield
+            ),
+            "assumed_reason": basis.assumed_reason or "none",
+            "conservative_reason": basis.conservative_reason or "none",
+            "spans": ",".join(f"{sp.source}:{sp.start}..{sp.end}:{sp.days}d" for sp in basis.spans),
+            "unextended_gap_days": basis.unextended_gap_days,
+            # Flat k=v fields, one set per program and window, so the log line
+            # stays greppable: ``PPUT_cole_outcome=fails``.
+            **{
+                f"{p.index_symbol}_{w.key}_{field}": value
+                for p in overlay.programs
+                for w in p.windows
+                for field, value in (
+                    ("start", w.start),
+                    ("end", w.end),
+                    ("clipped", w.clipped),
+                    ("requested", f"{w.requested_start}..{w.requested_end}"),
+                    ("best_weight", w.best_weight),
+                    ("margin", w.margin),
+                    ("outcome", w.outcome),
+                    # log_event drops None; "undefined" keeps the key on the line.
+                    ("outcome_risk_adjusted", w.outcome_risk_adjusted or "undefined"),
+                    (
+                        "best_weight_risk_adjusted",
+                        "undefined"
+                        if w.best_weight_risk_adjusted is None
+                        else w.best_weight_risk_adjusted,
+                    ),
+                    # The verdict on each leg: "base:fails:-0.002035,conservative:...".
+                    (
+                        "legs",
+                        ",".join(f"{leg_name(r.key)}:{r.outcome}:{r.margin:.6f}" for r in w.legs),
+                    ),
+                    *_sizing_fields(w.sizing),
+                )
+            },
+            # A window the lake could not cover is a result too (refusals are values).
+            **{
+                f"{p.index_symbol}_{key}_unavailable": reason
+                for p in overlay.programs
+                for key, reason in p.unavailable.items()
+            },
+            **{f"{symbol}_missing": reason for symbol, reason in overlay.missing.items()},
+        }
+
+
+def compute_hedge_overlay(store: LakeStore, *, as_of: dt.date) -> HedgeOverlayRun:
     """Read SPX and the programs point-in-time as of ``as_of`` and run the test.
+
+    Reads the ``cboe_strategy`` partition, SPY's ``tiingo_eod`` rows and,
+    only when those can carry the measured leg, ``rates``; every read is an
+    as-of read on ``as_of`` itself, so a partition ingested after it is never
+    read.
 
     Raises :class:`OverlayDataMissing` when there is no Cboe snapshot or no
     SPX in it. A program missing from the snapshot does not fail the others;
     it is listed in ``missing`` with the reason.
     """
-    spx, cboe = read_cboe_closes(store, as_of)
-    programs = {s: cboe[s] for s in OVERLAY_PROGRAMS if s in cboe}
-    leg = build_index_leg(store, as_of, spx=spx)
-    return run_hedge_overlay(spx, programs, as_of=as_of, leg=leg)
+    closes = read_cboe_closes(store, as_of)
+    programs = {s: closes.indices[s] for s in OVERLAY_PROGRAMS if s in closes.indices}
+    spy = index_history(store, as_of)
+    if is_measurable(spy):
+        rates = read_rates(store, as_of)
+        rates_id = None if rates is None else rates.snapshot_id
+    else:
+        # An assumed leg reads no rates; the response still names the
+        # partition known on the date, as it always has.
+        rates = None
+        rates_id = known_snapshot_id(store, RATES_DATASET, as_of)
+    leg = index_leg_from(spy, closes.spx, rates, as_of=as_of)
+    return HedgeOverlayRun(
+        overlay=run_hedge_overlay(closes.spx, programs, as_of=as_of, leg=leg),
+        cboe_snapshot_id=closes.snapshot_id,
+        tiingo_snapshot_id=None if spy is None else spy.snapshot_id,
+        rates_snapshot_id=rates_id,
+    )
