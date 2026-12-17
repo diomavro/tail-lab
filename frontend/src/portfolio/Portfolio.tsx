@@ -1,12 +1,27 @@
 import { useState } from 'react'
-import { fetchPortfolio, type PortfolioLeg, type PortfolioResponse } from '../../api/book'
-import { ApiError, fetchPutLabLeaderboard, type UniverseMember, type Verdict } from '../../api/client'
-import { StatK } from '../../shared/StatK'
-import { Th } from './Th'
+import type { PortfolioLeg } from '../api/book'
+import type { UniverseMember } from '../api/client'
+import { StatK } from '../shared/StatK'
+import { useAction } from '../shared/useAction'
+import { Th } from '../components/putlab/Th'
 import { EquityCurve } from './EquityCurve'
-import { fmtDollar, fmtPct } from './format'
-import { PUTLAB_ASSETS, PUTLAB_TENORS, type PutLabControls } from './types'
-import { StandaloneNote } from './StandaloneNote'
+import { fmtDollar, fmtPct } from '../components/putlab/format'
+import { PUTLAB_TENORS, type PutLabControls } from '../components/putlab/types'
+import { StandaloneNote } from '../components/putlab/StandaloneNote'
+import { backtestBasket, screenFragileBasket } from './actions'
+import {
+  ADDED_LEG,
+  assetOptions,
+  BASKET_SIZES,
+  basketOutcome,
+  DEFAULT_LEGS,
+  diversificationSaved,
+  sharePct,
+  VERDICT_LABEL,
+  VERDICT_TAG,
+  withLeg,
+  withoutLeg,
+} from './basket'
 
 // Mix a basket of OOM-put legs into one hedge and see the blended result --
 // combined P&L, the diversification effect (combined drawdown vs the legs'
@@ -17,32 +32,11 @@ import { StandaloneNote } from './StandaloneNote'
 // OVER THE WINDOW, so a leg's per-roll budget is `notional x share / n_cycles`.
 // Reading the share as a per-roll figure instead makes total premium scale with
 // roll count, which lets a short-tenor leg silently dominate the basket.
-
-type State =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; result: PortfolioResponse }
-
-const VERDICT_TAG: Record<Verdict, string> = {
-  confirmed: 'pl-tag pl-tag-ok',
-  regime_only: 'pl-tag pl-tag-mute',
-  failed: 'pl-tag pl-tag-bad',
-  untested: 'pl-tag pl-tag-outline',
-}
-const VERDICT_LABEL: Record<Verdict, string> = {
-  confirmed: 'confirmed',
-  regime_only: 'regime only',
-  failed: 'failed',
-  untested: 'untested',
-}
-
-const DEFAULT_LEGS: PortfolioLeg[] = [
-  { asset: 'spy', moneyness_pct: 5, tenor_weeks: 4, weight: 1 },
-  { asset: 'tsla', moneyness_pct: 10, tenor_weeks: 4, weight: 1 },
-]
-
-const BASKET_SIZES = [3, 5, 8]
+//
+// Both buttons are actions (actions.ts): a run keeps going while the tab is
+// hidden, and only the next run aborts it. The shell keys this panel on the
+// rail's years, so a years change elsewhere mounts a fresh one, with fresh
+// action handles: a run started before it can never show under the new window.
 
 export function Portfolio({
   universe,
@@ -54,78 +48,40 @@ export function Portfolio({
   const [legs, setLegs] = useState<PortfolioLeg[]>(DEFAULT_LEGS)
   const [notional, setNotional] = useState(10000)
   const [years, setYears] = useState(controls.years)
-  const [state, setState] = useState<State>({ status: 'idle' })
   const [basketK, setBasketK] = useState(5)
-  const [screening, setScreening] = useState(false)
+  const [backtest, runBacktest] = useAction(backtestBasket)
+  const [screen, runScreen] = useAction(screenFragileBasket)
+  // A failed screen's message, shown in place of the last result until the
+  // next backtest starts (basketOutcome).
+  const [screenFailure, setScreenFailure] = useState<string | null>(null)
 
-  const options =
-    universe.length > 0
-      ? universe.map((m) => ({ value: m.symbol.toLowerCase(), label: m.name }))
-      : PUTLAB_ASSETS
+  const options = assetOptions(universe)
 
-  const setLeg = (i: number, patch: Partial<PortfolioLeg>) =>
-    setLegs((ls) => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)))
-  const addLeg = () =>
-    setLegs((ls) => [...ls, { asset: 'qqq', moneyness_pct: 5, tenor_weeks: 4, weight: 1 }])
-  const removeLeg = (i: number) => setLegs((ls) => ls.filter((_, k) => k !== i))
-
-  const totalWeight = legs.reduce((s, l) => s + l.weight, 0) || 1
+  const setLeg = (i: number, patch: Partial<PortfolioLeg>) => setLegs((ls) => withLeg(ls, i, patch))
+  const addLeg = () => setLegs((ls) => [...ls, ADDED_LEG])
+  const removeLeg = (i: number) => setLegs((ls) => withoutLeg(ls, i))
 
   const run = (useLegs: PortfolioLeg[] = legs) => {
-    setState({ status: 'loading' })
-    fetchPortfolio({ legs: useLegs, notional, years })
-      .then((result) => setState({ status: 'ready', result }))
-      .catch((err: unknown) => {
-        const message =
-          err instanceof ApiError
-            ? `Portfolio backtest failed (${err.status})`
-            : err instanceof Error
-              ? err.message
-              : String(err)
-        setState({ status: 'error', message })
-      })
+    setScreenFailure(null)
+    void runBacktest({ legs: useLegs, notional, years })
   }
 
   const loadFragileBasket = () => {
-    setScreening(true)
-    fetchPutLabLeaderboard({ moneyness_pct: 10, tenor_weeks: 4, years })
-      .then((resp) => {
-        const picks = resp.ranked.filter((r) => r.fragility_score !== null).slice(0, basketK)
-        if (picks.length === 0) {
-          setScreening(false)
-          setState({
-            status: 'error',
-            message: 'No names with an estimable fragility score were found to build a basket.',
-          })
-          return
-        }
-        const newLegs: PortfolioLeg[] = picks.map((r) => ({
-          asset: r.asset,
-          moneyness_pct: 10,
-          tenor_weeks: 4,
-          weight: 1,
-        }))
-        setLegs(newLegs)
-        setScreening(false)
-        run(newLegs)
-      })
-      .catch((err: unknown) => {
-        const message =
-          err instanceof ApiError
-            ? `Fragility screen failed (${err.status})`
-            : err instanceof Error
-              ? err.message
-              : String(err)
-        setScreening(false)
-        setState({ status: 'error', message })
-      })
+    void runScreen({ k: basketK, years }).then((settled) => {
+      if (settled === null) return // a newer screen took over
+      if (settled.status !== 'ready') {
+        setScreenFailure(settled.message)
+        return
+      }
+      setLegs(settled.data)
+      run(settled.data)
+    })
   }
 
-  const r = state.status === 'ready' ? state.result : null
-  // >= 0: the drawdown the mix never took. Combined and summed are both
-  // negative, so the gap between them is what diversification saved.
-  const saved = r ? r.combined_max_drawdown - r.sum_individual_max_drawdown : 0
-  const busy = state.status === 'loading' || screening
+  const { result: r, error } = basketOutcome(backtest, screenFailure)
+  const saved = r ? diversificationSaved(r) : 0
+  const screening = screen.status === 'loading'
+  const busy = backtest.status === 'loading' || screening
 
   return (
     <div>
@@ -218,7 +174,7 @@ export function Portfolio({
             </div>
             <div className="pl-field">
               <label htmlFor={`pl-leg-wt-${i}`}>
-                Weight ({Math.round((leg.weight / totalWeight) * 100)}%)
+                Weight ({sharePct(leg.weight, legs)}%)
               </label>
               <input
                 id={`pl-leg-wt-${i}`}
@@ -277,13 +233,13 @@ export function Portfolio({
           onClick={() => run()}
           disabled={busy || legs.length === 0}
         >
-          {state.status === 'loading' ? 'Backtesting…' : 'Backtest the basket'}
+          {backtest.status === 'loading' ? 'Backtesting…' : 'Backtest the basket'}
         </button>
       </div>
 
-      {state.status === 'error' && (
+      {error !== null && (
         <p className="pl-status pl-status-error" role="alert">
-          {state.message}
+          {error}
         </p>
       )}
 

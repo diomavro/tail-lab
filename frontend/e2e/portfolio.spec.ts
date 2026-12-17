@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { apiRequests, mockPutLabApi } from './fixtures/mock-api'
 import { openPanel } from './panel'
 
@@ -63,4 +63,136 @@ test('loads the fragile basket from the live screen', async ({ page }) => {
   // Top 5 of the ranking: TSLA, IWM, XLF, EEM, QQQ.
   await expect(page.locator('.pl-leg')).toHaveCount(5)
   await expect(openPanel(page).locator('.pl-stats')).toBeVisible()
+})
+
+// ---- The two buttons as actions (docs/adr/0038 batch 8).
+
+const isPath = (path: string) => (url: URL) => url.pathname === path
+
+/** Answer `path` with `status` and a FastAPI `detail`, ahead of the mock. */
+async function failWith(page: Page, path: string, status: number, detail: string) {
+  await page.route(isPath(path), (route) =>
+    route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ detail }) }),
+  )
+}
+
+/** Hold `path`'s responses until `release()`, then hand them to the mock. */
+async function hold(page: Page, path: string): Promise<{ sent: () => number; release: () => void }> {
+  let release: () => void = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  let sent = 0
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === path) sent += 1
+  })
+  await page.route(isPath(path), async (route) => {
+    await held
+    await route.fallback()
+  })
+  return { sent: () => sent, release: () => release() }
+}
+
+const openTab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true }).click()
+
+test("a failed backtest shows the server's reason, not a status code", async ({ page }) => {
+  await failWith(page, '/api/putlab/portfolio', 422, 'weights must sum to a positive number')
+  await page.getByRole('button', { name: 'Backtest the basket' }).click()
+  await expect(openPanel(page).getByRole('alert')).toHaveText('weights must sum to a positive number')
+  await expect(openPanel(page).locator('.pl-stats')).toHaveCount(0)
+})
+
+test("a failed screen shows its message in place of the last result, and keeps the legs", async ({ page }) => {
+  const panel = openPanel(page)
+  await panel.getByRole('button', { name: 'Backtest the basket' }).click()
+  await expect(panel.locator('.pl-stats')).toBeVisible()
+  await failWith(page, '/api/putlab/leaderboard', 500, 'boom')
+
+  await panel.getByRole('button', { name: 'Load the fragile basket' }).click()
+  // The leaderboard fetcher stays in client.ts until batch 3, which reads no detail.
+  await expect(panel.getByRole('alert')).toHaveText('GET /api/putlab/leaderboard failed: 500')
+  await expect(panel.locator('.pl-stats')).toHaveCount(0)
+  await expect(panel.locator('.pl-leg')).toHaveCount(2)
+
+  // The next backtest clears it.
+  await panel.getByRole('button', { name: 'Backtest the basket' }).click()
+  await expect(panel.locator('.pl-stats')).toBeVisible()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+})
+
+test('a run in flight disables both buttons, so it cannot be sent twice', async ({ page }) => {
+  const run = await hold(page, '/api/putlab/portfolio')
+  const panel = openPanel(page)
+  await panel.getByRole('button', { name: 'Backtest the basket' }).click()
+  await expect(panel.getByRole('button', { name: 'Backtesting…' })).toBeDisabled()
+  await expect(panel.getByRole('button', { name: 'Load the fragile basket' })).toBeDisabled()
+  run.release()
+  await expect(panel.locator('.pl-stats')).toBeVisible()
+  expect(run.sent()).toBe(1)
+})
+
+test('a backtest started before a tab switch lands while the tab is hidden', async ({ page }) => {
+  const run = await hold(page, '/api/putlab/portfolio')
+  const failed: string[] = []
+  page.on('requestfailed', (r) => failed.push(new URL(r.url()).pathname))
+  await openPanel(page).getByRole('button', { name: 'Backtest the basket' }).click()
+  await expect.poll(run.sent).toBe(1)
+
+  await openTab(page, 'Regime')
+  await expect(page.getByRole('tab', { name: 'Regime', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/putlab/portfolio')
+  run.release()
+  await answered
+
+  await openTab(page, 'Portfolio')
+  await expect(openPanel(page).locator('.pl-stats')).toBeVisible()
+  expect(failed).not.toContain('/api/putlab/portfolio')
+  expect(run.sent()).toBe(1)
+})
+
+test('a fragile basket screened before a tab switch is backtested while the tab is hidden', async ({ page }) => {
+  // The screen and the backtest it starts are chained on the screen's run,
+  // not on an effect, which a hidden tab would not run.
+  const screen = await hold(page, '/api/putlab/leaderboard')
+  await openPanel(page).getByRole('button', { name: 'Load the fragile basket' }).click()
+  await expect.poll(screen.sent).toBe(1)
+
+  await openTab(page, 'Regime')
+  await expect(page.getByRole('tab', { name: 'Regime', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const backtested = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/putlab/portfolio')
+  screen.release()
+  await backtested
+
+  await openTab(page, 'Portfolio')
+  const panel = openPanel(page)
+  await expect(panel.locator('.pl-leg')).toHaveCount(5)
+  await expect(panel.locator('.pl-stats')).toBeVisible()
+})
+
+test('a backtest still in flight when the rail years change never shows under the new window', async ({ page }) => {
+  // The shell keys the Portfolio on the rail's years, so a years change made
+  // on another tab mounts a fresh panel, seeded with the new window. The run
+  // the old panel started is not aborted (only a newer run aborts a run), so
+  // its answer lands after the change: it must land on the old panel's
+  // action, never on the new one's.
+  const run = await hold(page, '/api/putlab/portfolio')
+  await openPanel(page).getByRole('button', { name: 'Backtest the basket' }).click()
+  await expect.poll(run.sent).toBe(1)
+
+  await openTab(page, 'Workspace')
+  await page
+    .getByRole('complementary', { name: 'Position controls' })
+    .getByRole('radiogroup', { name: 'Rolled over' })
+    .getByText('2y')
+    .click()
+  await openTab(page, 'Portfolio')
+  const panel = openPanel(page)
+  await expect(panel.getByLabel('Years')).toHaveValue('2')
+
+  const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/putlab/portfolio')
+  run.release()
+  await answered
+  // Give the answer a chance to render before asserting it did not.
+  await expect(panel.getByRole('button', { name: 'Backtest the basket' })).toBeEnabled()
+  await page.waitForTimeout(300)
+  await expect(panel.locator('.pl-stats')).toHaveCount(0)
+  await expect(panel.getByRole('table', { name: 'Basket legs' })).toHaveCount(0)
 })

@@ -40,7 +40,7 @@ const PitchView = lazy(() => import('../pitch/PitchView').then((m) => ({ default
 // waits only on the code that draws it.
 const BakeOffView = lazy(() => import('../components/putlab/views/BakeOffView').then((m) => ({ default: m.BakeOffView })))
 const GlossaryView = lazy(() => import('../glossary/GlossaryView').then((m) => ({ default: m.GlossaryView })))
-const PortfolioView = lazy(() => import('../components/putlab/views/PortfolioView').then((m) => ({ default: m.PortfolioView })))
+const PortfolioView = lazy(() => import('../portfolio/PortfolioView').then((m) => ({ default: m.PortfolioView })))
 const MarksView = lazy(() => import('../marks/MarksView').then((m) => ({ default: m.MarksView })))
 const RegimeView = lazy(() => import('../regime/RegimeView').then((m) => ({ default: m.RegimeView })))
 const OverlayView = lazy(() => import('../book/OverlayView').then((m) => ({ default: m.OverlayView })))

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import type { EquityPoint, PutBacktestCycle } from '../../api/client'
-import { fmtDollar } from './format'
+import type { EquityPoint, PutBacktestCycle } from '../api/client'
+import { fmtDollar } from '../components/putlab/format'
 
 /* Cumulative P&L of a basket, on one date axis.
  *
