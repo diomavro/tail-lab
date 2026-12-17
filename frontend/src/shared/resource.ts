@@ -57,6 +57,17 @@ function failure(err: unknown, absentOn: readonly number[]): Failure {
 
 type Outcome<T> = { ok: true; data: T } | { ok: false; err: unknown }
 
+/** `call()`'s promise, or a rejected one if `call` throws before returning a
+ *  promise: a fetch that fails synchronously must still settle its readers
+ *  (B1 holds for any resource, not only for ones built on getJson). */
+function settle<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return call()
+  } catch (err) {
+    return Promise.reject(err)
+  }
+}
+
 interface InFlight<T> {
   controller: AbortController
   refs: number
@@ -74,8 +85,8 @@ export interface ResourceSpec<P, T> {
   absentOn?: readonly number[]
 }
 
-/** A per-key request object, interned by the handle so that its identity
- *  changes exactly when the key does. */
+/** A read's key and the params it was made from. The adapter keeps one per
+ *  key, so its identity changes exactly when the key does. */
 export interface Request<P> {
   readonly key: string
   readonly params: P
@@ -137,7 +148,7 @@ export class Resource<P, T> {
       const created: InFlight<T> = {
         controller,
         refs: 0,
-        done: this.#spec.fetch(req.params, controller.signal).then(
+        done: settle(() => this.#spec.fetch(req.params, controller.signal)).then(
           (data): Outcome<T> => ({ ok: true, data }),
           (err: unknown): Outcome<T> => ({ ok: false, err }),
         ),
@@ -180,7 +191,6 @@ export class ReadHandle<P, T> {
   /** Whether a request has ever been started. The first one is not debounced:
    *  a debounce waits for input to settle, and nothing has changed yet. */
   #started = false
-  #request: Request<P> | null = null
   #memo: { key: string | null; current: ReadState<T> | null; cached: T | undefined; value: ReadState<T> } | null =
     null
 
@@ -188,13 +198,6 @@ export class ReadHandle<P, T> {
     this.#resource = resource
     this.#debounceMs = debounceMs
     this.#clock = clock
-  }
-
-  /** The request for `params`: the same object for as long as the key is. */
-  request(params: P): Request<P> {
-    const key = this.#resource.key(params)
-    if (this.#request?.key !== key) this.#request = { key, params }
-    return this.#request
   }
 
   /** What to show for `key` (null: the read is off). Pure, and the same
@@ -227,6 +230,9 @@ export class ReadHandle<P, T> {
     this.#sub = { req, notify }
     const hit = this.#resource.touch(req.key)
     if (hit !== undefined) {
+      // A hit counts as the first key: the next key change is a change, and
+      // is debounced like any other.
+      this.#started = true
       this.#current = { status: 'ready', key: req.key, data: hit, stale: false }
     } else {
       this.#cancelTimer = this.#clock.schedule(() => this.#start(req), this.#started ? this.#debounceMs : 0)
@@ -332,7 +338,7 @@ export class ActionHandle<P, T> {
     const controller = new AbortController()
     this.#controller = controller
     this.#set({ status: 'loading', params })
-    void this.#spec.perform(params, controller.signal).then(
+    void settle(() => this.#spec.perform(params, controller.signal)).then(
       (data) => {
         if (this.#controller === controller) this.#set({ status: 'ready', params, data })
       },

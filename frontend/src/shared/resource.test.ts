@@ -8,9 +8,12 @@ import { defineAction, defineResource, type Clock, type ReadHandle, type ReadSta
 
 class FakeClock implements Clock {
   now = 0
+  /** Every delay asked for, in order. */
+  delays: number[] = []
   #timers: { at: number; fn: () => void; live: boolean }[] = []
 
   schedule(fn: () => void, ms: number): () => void {
+    this.delays.push(ms)
     const t = { at: this.now + ms, fn, live: true }
     this.#timers.push(t)
     return () => {
@@ -64,7 +67,7 @@ function setup(opts: { cap?: number; absentOn?: number[] } = {}) {
         unsub?.()
         unsub = null
         key = next
-        if (next !== null) unsub = handle.subscribe(handle.request(next), () => (notified += 1))
+        if (next !== null) unsub = handle.subscribe({ key: next, params: next }, () => (notified += 1))
       },
       leave() {
         unsub?.()
@@ -111,11 +114,50 @@ describe('a fetch starts only from subscribe, through the clock', () => {
     const { reader } = setup()
     const r = reader()
     r.read('a')
-    expect(() => r.handle.subscribe(r.handle.request('b'), () => {})).toThrow(/one subscriber/)
+    expect(() => r.handle.subscribe({ key: 'b', params: 'b' }, () => {})).toThrow(/one subscriber/)
   })
 })
 
 describe('debounce and latest-wins', () => {
+  test('a handle whose first key was a cache hit debounces its next key change', async () => {
+    const { calls, clock, reader } = setup()
+    const warm = reader()
+    warm.read('a')
+    clock.advance(0)
+    calls[0]!.resolve('data:a')
+    await flush()
+    const r = reader(400) // a remount on a cached key
+    r.read('a')
+    expect(r.state).toEqual(ready('a'))
+    clock.delays.length = 0
+    r.read('b')
+    expect(clock.delays).toEqual([400])
+    clock.advance(399)
+    expect(calls).toHaveLength(1)
+    clock.advance(1)
+    expect(calls.map((c) => c.params)).toEqual(['a', 'b'])
+  })
+
+  test('a key another reader caches during the debounce is served without a request', async () => {
+    const { calls, clock, reader } = setup()
+    const r = reader(400)
+    r.read('x')
+    clock.advance(0)
+    calls[0]!.resolve('data:x')
+    await flush()
+    r.read('k') // debouncing
+    const other = reader()
+    other.read('k')
+    clock.advance(0)
+    calls[1]!.resolve('data:k')
+    await flush()
+    other.leave()
+    clock.advance(400)
+    expect(calls).toHaveLength(2)
+    expect(r.state).toEqual(ready('k'))
+    expect(r.notified).toBeGreaterThan(0)
+  })
+
   test('keys typed inside the debounce send one request, for the last key', async () => {
     const { calls, clock, reader } = setup()
     const r = reader(400)
@@ -235,6 +277,22 @@ describe('no settled request leaves a reader loading (B1)', () => {
       expect(r.notified).toBe(2) // loading, then the settled state
     })
   }
+
+  test('a fetch that throws before returning a promise still settles the reader', async () => {
+    const resource = defineResource<string, string>({
+      key: (p) => p,
+      fetch: () => {
+        throw new TypeError('bad params')
+      },
+      cap: 1,
+    })
+    const clock = new FakeClock()
+    const handle = resource.handle({ clock })
+    handle.subscribe({ key: 'a', params: 'a' }, () => {})
+    clock.advance(0)
+    await flush()
+    expect(handle.snapshot('a')).toEqual({ status: 'error', key: 'a', httpStatus: null, message: 'bad params' })
+  })
 
   test('a reader that joined another reader’s request settles with it', async () => {
     const { calls, clock, reader } = setup()
@@ -432,6 +490,17 @@ describe('actions', () => {
     calls[0]!.reject(new ApiError('window too short', 422, 'window too short'))
     await flush()
     expect(handle.snapshot()).toEqual({ status: 'error', params: 'a', httpStatus: 422, message: 'window too short' })
+  })
+
+  test('a run that throws before returning a promise still settles', async () => {
+    const handle = defineAction<string, string>({
+      perform: () => {
+        throw new TypeError('bad params')
+      },
+    }).handle()
+    handle.run('a')
+    await flush()
+    expect(handle.snapshot()).toEqual({ status: 'error', params: 'a', httpStatus: null, message: 'bad params' })
   })
 
   test('starts idle, and the snapshot is stable', () => {
