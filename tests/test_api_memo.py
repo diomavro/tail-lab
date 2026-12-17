@@ -387,7 +387,7 @@ def test_a_misconfigured_lake_does_not_stop_the_app_starting(
         raise ValueError("TAIL_LAB_LAKE_BACKEND=tigris requires the following env vars")
 
     monkeypatch.setattr(main, "get_settings", lambda: Settings(warm_ranking=True))
-    monkeypatch.setattr(main, "putlab_lake_store", broken)
+    monkeypatch.setattr(main, "get_lake_store", broken)
     with caplog.at_level(logging.ERROR, logger="tail_lab.api.main"), TestClient(main.app) as client:
         assert client.get("/api/health").status_code == 200
     assert "api.warm_ranking_failed" in caplog.text

@@ -28,19 +28,18 @@ import datetime as dt
 import logging
 import resource
 import time
-from functools import lru_cache
 
 import pandas as pd
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from tail_lab.api.auth import require_bearer_token as _require_token
+from tail_lab.api.deps import get_lake_store
 from tail_lab.api.schemas import (
     OptionChainSnapshotRequest,
     OptionChainSnapshotResponse,
     OptionChainSnapshotStatus,
     OptionChainWingStatus,
 )
-from tail_lab.config import get_lake_store as _get_configured_lake_store
 from tail_lab.contracts.option_chain import (
     CALL_DATASET,
     DATASET,
@@ -64,11 +63,6 @@ _LOGGER = logging.getLogger(__name__)
 def _utcnow() -> dt.datetime:
     """The server clock, as a seam tests can replace without patching datetime."""
     return dt.datetime.now(dt.UTC)
-
-
-@lru_cache(maxsize=1)
-def get_lake_store() -> LakeStore:
-    return _get_configured_lake_store()
 
 
 @router.post("/api/ingest/option-chain")

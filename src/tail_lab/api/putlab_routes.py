@@ -23,12 +23,12 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import Any, Literal
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from tail_lab.api.deps import get_lake_store as get_lake_store  # re-exported: coverage, vol_surface
 from tail_lab.api.memo import RefreshingMemo
 from tail_lab.api.schemas import (
     BookPlanResponse,
@@ -38,7 +38,6 @@ from tail_lab.api.schemas import (
     SurfaceResponse,
     SweepResponse,
 )
-from tail_lab.config import get_lake_store as _get_configured_lake_store
 from tail_lab.config import get_settings
 from tail_lab.contracts.cboe_strategy import DATASET as CBOE_STRATEGY_DATASET
 from tail_lab.contracts.ohlcv import dataset_id
@@ -271,12 +270,6 @@ def _plan_outcome_fields(plan: Any) -> dict[str, object]:
 #: A plan amount past this is a typo or an overflow probe, not a plan; it is
 #: refused (422) before ``inf`` can reach the IRR solver.
 MAX_PLAN_AMOUNT = 1e9
-
-
-@lru_cache(maxsize=1)
-def get_lake_store() -> LakeStore:
-    # Overridden in tests via dependency_overrides (which bypasses this call).
-    return _get_configured_lake_store()
 
 
 def _resolve_as_of(as_of: dt.date | None) -> dt.date:
