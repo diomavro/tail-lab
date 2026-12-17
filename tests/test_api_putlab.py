@@ -3,11 +3,14 @@ through the real HTTP path with a seeded in-memory-ish Delta store."""
 
 from __future__ import annotations
 
+import ast
 import datetime as dt
+import inspect
 import logging
 import re
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -1366,9 +1369,10 @@ _SCHEDULE_CALLS = ("compute_roll_schedule", "compute_marked_schedule")
 def test_each_schedule_route_serves_its_one_research_call(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str, research: str
 ) -> None:
-    """ADR 0037 Decision 5: each route makes its one call into ``research/``.
-    A route that quoted its legs inline would serve the same body, so only
-    the call shows it."""
+    """At runtime, each route calls its own schedule function once and not
+    the other route's. A route that quoted its legs inline would serve the
+    same body, so only the call shows it; what else a body calls is pinned
+    from the source below."""
     calls = {name: _counted(monkeypatch, name) for name in _SCHEDULE_CALLS}
     params = {"moneyness_pct": 5, "tenor_weeks": 4, "years": 1, "top_k": 3}
     assert client.get(path, params=params).status_code == 200
@@ -1376,6 +1380,67 @@ def test_each_schedule_route_serves_its_one_research_call(
     assert {name: len(c) for name, c in calls.items()} == {
         name: int(name == research) for name in _SCHEDULE_CALLS
     }
+
+
+def _call_name(node: ast.expr) -> str:
+    """``f`` for ``f(...)``, ``a.b`` for ``a.b(...)``, ``?`` for anything else."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return f"{_call_name(node.value)}.{node.attr}"
+    return "?"
+
+
+#: Every call each schedule function's body makes, by name. The routes are
+#: deps, the memoised ranking, one ``research/`` call and their logs (ADR 0037
+#: Decision 5), and the shared log line reads nothing: any other call -- a
+#: second dividend lookup, a stray price read, a store method -- changes this.
+_SCHEDULE_BODIES: dict[str, dict[str, int]] = {
+    "putlab_roll_schedule": {
+        "_rank_cached": 1,
+        "compute_roll_schedule": 1,
+        "_log_roll_schedule": 1,
+    },
+    "putlab_roll_schedule_marked": {
+        "_rank_cached": 1,
+        "compute_marked_schedule": 1,
+        "_log_roll_schedule": 1,
+        "log_event": 1,
+        "run.log_fields": 1,
+    },
+    "_log_roll_schedule": {
+        "log_event": 1,
+        "_cited_dividend_snapshot": 1,
+        "quoted.log_fields": 1,
+        "get_settings": 1,
+    },
+}
+
+
+@pytest.mark.parametrize("function", list(_SCHEDULE_BODIES))
+def test_each_schedule_route_body_makes_exactly_its_research_call(function: str) -> None:
+    """ADR 0037 Decision 5, read off the source: every call in the body,
+    counted by name, and exactly one of them (none in the shared log line)
+    resolves through ``putlab_routes``' imports to ``tail_lab.research``.
+    The runtime test above sees only the two schedule calls; this one sees
+    a second lookup or a stray read too."""
+    tree = ast.parse(inspect.getsource(putlab_routes))
+    research = {
+        alias.asname or alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tail_lab.research")
+        for alias in node.names
+    }
+    [fn] = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == function]
+    calls = Counter(
+        _call_name(node.func)
+        for statement in fn.body
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Call)
+    )
+    assert dict(calls) == _SCHEDULE_BODIES[function]
+    expected = {"_log_roll_schedule": 0}.get(function, 1)
+    assert sum(n for name, n in calls.items() if name in research) == expected
 
 
 def _seed_chain(store: DeltaLakeStore, ingest_date: dt.date) -> None:
