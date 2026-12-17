@@ -1862,6 +1862,109 @@ def test_model_plan_carries_its_error_bar_and_logs_it(
         assert field in line, field
 
 
+#: Each Book route: its one research call, its log event and the
+#: (response field, dataset) pairs it cites.
+_BOOK_ROUTES: dict[str, tuple[str, str, tuple[tuple[str, str], ...]]] = {
+    "/api/putlab/hedge-overlay": (
+        "compute_hedge_overlay",
+        "api.putlab.hedge_overlay",
+        (
+            ("cboe_snapshot", "cboe_strategy"),
+            ("tiingo_snapshot", "tiingo_eod"),
+            ("rates_snapshot", "rates"),
+        ),
+    ),
+    "/api/putlab/book-plan": (
+        "compute_book_plan",
+        "api.putlab.book_plan",
+        (
+            ("cboe_snapshot", "cboe_strategy"),
+            ("rates_snapshot", "rates"),
+            ("tiingo_snapshot", "tiingo_eod"),
+        ),
+    ),
+    "/api/putlab/book-plan/model": (
+        "compute_model_plan",
+        "api.putlab.book_plan_model",
+        (("cboe_snapshot", "cboe_strategy"), ("vix_snapshot", "vix")),
+    ),
+}
+
+
+@pytest.mark.parametrize("path", list(_BOOK_ROUTES))
+def test_each_book_route_makes_one_research_call_and_logs_once(
+    client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    """ADR 0037 Decision 5: deps, the memo, one research call, the stamp
+    and the log. A cold request makes the one call and writes one line
+    citing what the response cites; a memo repeat makes neither."""
+    store = app.dependency_overrides[get_lake_store]()
+    today = dt.datetime.now(dt.UTC).date()
+    _seed_cboe(store, today)
+    _seed_dividends(store, today, rates=True)
+    name, event, cited = _BOOK_ROUTES[path]
+    calls = _counted(monkeypatch, name)
+    with caplog.at_level("INFO", logger="tail_lab.api.putlab"):
+        body = client.get(path).json()
+        assert client.get(path).json() == body
+    assert calls == [1]
+    (line,) = (r.getMessage() for r in caplog.records if f"event={event} " in r.getMessage())
+    for field, dataset in cited:
+        assert body[field] == store.bronze_snapshot_id(dataset, today), field
+        assert f" {field}={body[field]} " in line, field
+
+
+@pytest.mark.parametrize("path", list(_BOOK_ROUTES))
+def test_each_book_route_cites_the_partitions_it_read(tmp_path: Path, path: str) -> None:
+    """Each dataset's read sees a newer copy of its partition land while it
+    runs (resolve TTL zero, as when the store's 45 s window expires). The
+    response must cite the partitions read; an id looked up again after the
+    reads, in the route or in research, would name the newer ones."""
+    today = dt.datetime.now(dt.UTC).date()
+    later = today + dt.timedelta(days=2)
+    landed: list[str] = []
+
+    class Racing(DeltaLakeStore):
+        _RESOLVE_TTL_S = 0.0
+
+        def _land(self, dataset: str, frame: pd.DataFrame) -> None:
+            if dataset not in landed:
+                landed.append(dataset)
+                self.write_bronze(dataset, later, frame)
+
+        def _read_bronze_partition(self, table_uri: str, snapshot_date: dt.date) -> pd.DataFrame:
+            frame = super()._read_bronze_partition(table_uri, snapshot_date)
+            self._land(table_uri.rstrip("/").rsplit("/", 1)[-1], frame)
+            return frame
+
+        def read_bronze_columns_as_of(
+            self, dataset: str, as_of: dt.date, columns: list[str]
+        ) -> pd.DataFrame:
+            frame = super().read_bronze_columns_as_of(dataset, as_of, columns)
+            self._land(dataset, frame)
+            return frame
+
+    store = Racing(tmp_path)
+    _seed_vix(store, today)
+    _seed_cboe(store, today)
+    _seed_dividends(store, today, rates=True)
+    reset_all()
+    app.dependency_overrides[get_lake_store] = lambda: store
+    try:
+        resp = TestClient(app).get(path, params={"as_of": later.isoformat()})
+    finally:
+        app.dependency_overrides.pop(get_lake_store, None)
+    assert resp.status_code == 200
+    _, _, cited = _BOOK_ROUTES[path]
+    assert sorted(landed) == sorted(dataset for _, dataset in cited)
+    for field, dataset in cited:
+        assert f"{dataset}@{today.isoformat()}#" in resp.json()[field], field
+        assert f"@{later.isoformat()}#" in store.bronze_snapshot_id(dataset, later), dataset
+
+
 @pytest.mark.parametrize("params", [{"e0": "inf"}, {"monthly": "inf"}, {"e0": 1e12}])
 def test_book_plan_refuses_absurd_amounts_before_the_solver(
     client: TestClient, params: dict[str, object]
