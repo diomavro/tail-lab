@@ -168,16 +168,18 @@ The wiring around them was never shared, so each panel re-does it:
      which fetches and caches a key without a component, for the shell's
      prefetch (`prefetchCombo`, `PutLab.tsx:252`, `:257`). Like the prefetch
      today (`if (!BACKTEST_CACHE.has(key))`, `PutLab.tsx:251`), `warm` skips
-     a key already cached and sends nothing. A reader of a key that `warm`
-     is still fetching joins that in-flight request rather than sending its
-     own.
+     a key already cached and sends nothing. `warm` fills the cache only on
+     success. A reader whose key `warm` is still fetching sends its own
+     request, as today; joining `warm`'s request is left out on purpose,
+     because the prefetch aborts its requests on the next control change
+     and so could not own a reader's request.
    - **The read state machine lives in the same module, with no React.** A
      resource holds a shared cache and an in-flight table, keyed by its key.
      Each consumer reads through its own **read handle**, created lazily by
      the adapter and free of side effects until subscribed. The handle owns
      what is per-consumer: debounce, latest-wins, settling, and the
-     consumer's last `ready` value, which is what lets it mark that value
-     `stale` while a new key is pending (a store per key could not: it has no
+     consumer's current state, which is what lets it keep that state (a
+     `ready` one marked `stale`) while a new key is pending (a store per key could not: it has no
      memory of the previous key). Clock and `fetch` are injected, so Vitest
      tests handles and resources in node. B1's "no settled request leaves it
      `loading`" and "a state carries the key it was made for" are pinned on
@@ -191,10 +193,20 @@ The wiring around them was never shared, so each panel re-does it:
      - **A fetch starts only from `subscribe`,** and always through the
        injected clock, even with no debounce. A StrictMode
        subscribe-unsubscribe-subscribe then sends one request, not two.
-     - **`snapshot(key)` is pure.** For the key the handle is subscribed to,
-       it returns that key's state. For any other key it returns the key's
-       cached entry if there is one, or else the handle's last `ready` value
-       marked `stale`.
+     - **`snapshot(key)` is pure**, and the same rule holds for the
+       subscribed key during its debounce. If the key has a cached entry, it
+       returns that entry as `ready` (as `useCachedResource` does,
+       `PutLab.tsx:186-198`). Otherwise it returns the handle's current
+       state, with a `ready` state marked `stale`; and if the handle has never
+       held a state, `{ status: 'loading', key }`. This is today's behaviour:
+       `useCachedResource` keeps its current state through the debounce
+       (`:199-203`), whatever that state is. A snapshot read never reorders
+       the LRU; only a fetch's success or a subscription's cache hit does.
+     - **Keys are strings.** An object key would be a new value every render
+       and re-subscribe each time.
+     - **A `null` key neither subscribes nor fetches,** and its snapshot is
+       the handle's current state, as a `null` key leaves the state alone
+       today.
      - **Snapshots are cached** per key and state: a handle returns the same
        object until its state or key changes, as `useSyncExternalStore`
        requires.
@@ -223,9 +235,10 @@ The wiring around them was never shared, so each panel re-does it:
        wins, and every state carries the key it belongs to, so a consumer
        never re-checks a name by hand.
      - **During a key change it does what `useCachedResource` does today**
-       (`PutLab.tsx:201-202`): the previous key's data stays `ready`, marked
-       `stale: true` and still carrying its own key, for the debounce; then the
-       state is `loading` until the new request settles. The comment at
+       (`PutLab.tsx:199-203`): whatever state the handle holds stays for the
+       debounce, still carrying its own key, and a `ready` one is marked
+       `stale: true`; then the state is `loading` until the new request
+       settles. The comment at
        `health.spec.ts:111-114` describes that sequence, and
        `rail.spec.ts:378-396` pins that the old value is never shown as the
        new key's. A no-flash variant (stale data until the
