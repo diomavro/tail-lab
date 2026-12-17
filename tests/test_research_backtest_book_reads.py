@@ -306,9 +306,11 @@ def test_nothing_is_known_before_the_first_cboe_partition(tmp_path: Path, call: 
 def test_an_assumed_leg_reads_no_rates_and_cites_the_rates_known(tmp_path: Path) -> None:
     """Without Tiingo the overlay's leg is assumed and reads no rates; its
     response still names the rates partition known on the date, as it always
-    has. The plan reads rates for its T-bill comparator and cites that read."""
+    has: DAY's, with a partition on either side. The plan reads rates for its
+    T-bill comparator and cites that read."""
     store = _CountingStore(tmp_path)
-    _seed(store, DAY, (CBOE, RATES))
+    for day in (EARLY, DAY, NEXT):
+        _seed(store, day, (CBOE, RATES))
     store.read.clear()
     overlay = _overlay(store)
     assert RATES not in store.read
