@@ -2936,7 +2936,10 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       `metric_screen`, and `_returns` from `ranking`. Make them public.
       `walk_forward.py` is 1,336 lines: if it grows, split it between
       `collect_periods` (I/O) and `evaluate_screens` (pure).
-- [ ] **The frozen test's private dependencies (#188):** ADR 0035's frozen
+- [x] **The frozen test's private dependencies (#188):** done 2026-11-03 —
+      `FROZEN_DEPENDENCIES_SHA256` in `tests/test_research_backtest_beyond_vol.py`
+      digests everything `beyond_vol` reaches in `walk_forward.py` (see
+      "Freeze machine-checked" above). Original note: ADR 0035's frozen
       `beyond_vol.py` imports `walk_forward._episodes` and
       `_validate_periods`. Refactoring either one changes the frozen test
       without changing its hash. At least add a comment on both saying that
