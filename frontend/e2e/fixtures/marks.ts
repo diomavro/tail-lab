@@ -1,4 +1,4 @@
-import type { MarksCoverage } from '../../src/api/client'
+import type { MarksCoverage } from '../../src/api/marks'
 
 // Two sources with a gap between them (2023-03 .. 2023-05 held by neither),
 // the archive stored to 40% out and the sweep to 60%: every absence the grid

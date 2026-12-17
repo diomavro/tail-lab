@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { MarksCoverage, RegimeTimelineView } from '../../../api/client'
+import type { RegimeTimelineView } from '../../../api/client'
+import type { MarksCoverage } from '../../../api/marks'
 import { MarksChart } from './MarksChart'
 import { BAND_LABEL, type Measure } from './marksShared'
 

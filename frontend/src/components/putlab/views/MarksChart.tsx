@@ -1,11 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import {
-  ApiError,
-  fetchMarks,
-  type MarksCoverage,
-  type MarksSource,
-  type RegimeTimelineView,
-} from '../../../api/client'
+import type { RegimeTimelineView } from '../../../api/client'
+import { ApiError } from '../../../api/http'
+import { fetchMarks, type MarksCoverage, type MarksSource } from '../../../api/marks'
 import { REGIME_FILL, REGIME_ORDER } from '../../../shared/regimeColors'
 import { Th } from '../Th'
 import { BAND_LABEL, type Measure } from './marksShared'
