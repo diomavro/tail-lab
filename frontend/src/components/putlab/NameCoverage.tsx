@@ -3,7 +3,7 @@ import { fetchCoverage, type CoverageYear, type RegimeTimelineView, type SymbolC
 import { ConceptInfo } from './ConceptInfo'
 import { Th } from './Th'
 import { useRead } from './useRead'
-import { MarksChart } from './views/MarksChart'
+import { MarksChart } from '../../marks/MarksChart'
 
 /* "Data coverage" (docs/adr/0033, plan 5.3).
  *
