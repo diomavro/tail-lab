@@ -23,12 +23,21 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from tail_lab.api.deps import get_lake_store as get_lake_store  # re-exported: coverage, vol_surface
+from tail_lab.api.deps import (
+    AsOfDep,
+    AssetQuery,
+    LakeStoreDep,
+    Moneyness,
+    NowDep,
+    TenorWeeks,
+    Years,
+    get_now,
+)
 from tail_lab.api.memo import RefreshingMemo
 from tail_lab.api.schemas import (
     BookPlanResponse,
@@ -58,6 +67,7 @@ from tail_lab.research.accuracy import (
 )
 from tail_lab.research.backtest.contribution_plan import (
     COMPARATOR_KEYS,
+    BookPlanResult,
     PlanRequest,
     compute_book_plan,
 )
@@ -78,7 +88,11 @@ from tail_lab.research.backtest.metric_screen import (
     MetricScreenComparison,
     compare_metric_screens,
 )
-from tail_lab.research.backtest.model_plan import MEASURED_VOL_GAP, compute_model_plan
+from tail_lab.research.backtest.model_plan import (
+    MEASURED_VOL_GAP,
+    ModelPlanResult,
+    compute_model_plan,
+)
 from tail_lab.research.backtest.portfolio import PortfolioResult, run_portfolio
 from tail_lab.research.backtest.put_roll import (
     DEFAULT_RATE,
@@ -127,8 +141,11 @@ logger = logging.getLogger("tail_lab.api.putlab")
 #: steady reader does not keep one running; ingests land daily, and one shows
 #: up after one refresh. Servable for the rest of the as-of day, whose date is
 #: in the key (it changes at midnight UTC, when the daily warm re-screens).
+#: Bounded at 64: the opening screen plus every (strike, tenor, lookback) a
+#: day's visitors pick, ~70 names a ranking; an evicted entry costs a cold
+#: screen of minutes, so the bound is generous.
 _LEADERBOARD_CACHE: RefreshingMemo[tuple[float, float, float, str], UniverseRanking] = (
-    RefreshingMemo(name="leaderboard", fresh_s=15 * 60.0, serve_stale_s=24 * 3600.0)
+    RefreshingMemo(name="leaderboard", fresh_s=15 * 60.0, serve_stale_s=24 * 3600.0, max_entries=64)
 )
 #: The screen the app opens on (the Workspace defaults, which are also the
 #: leaderboard route's query defaults), warmed at startup -- every deploy
@@ -139,25 +156,44 @@ _WARM_SCREEN = (5.0, 4.0, 4.0)
 #: every OOM/tenor click. Bronze is immutable for a given as_of, so caching a
 #: computed combo makes repeat/preset clicks instant server-side too. Keyed by
 #: the endpoint's params + resolved as_of (mirrors the leaderboard pattern).
-_BACKTEST_CACHE: dict[
-    tuple[str, float, StrikeRule, float, float, str], tuple[float, PutBacktestResult]
-] = {}
+#: Each is a plain TTL (fresh_s == serve_stale_s): never served past it.
 _BACKTEST_TTL_S = 120.0
-_SWEEP_CACHE: dict[tuple[str, float, float, str], tuple[float, SweepResponse]] = {}
 _SWEEP_TTL_S = 120.0
-_REGIME_VERDICT_CACHE: dict[
-    tuple[str, float, StrikeRule, float, float, str], tuple[float, RegimeVerdict]
-] = {}
 _REGIME_VERDICT_TTL_S = 120.0
+#: The backtest and the regime verdict are what the cockpit prefetches: the
+#: primary combo plus six rail presets (`prefetchCombo` in PutLab.tsx), so 64
+#: holds nine such pages within one TTL.
+_BACKTEST_CACHE: RefreshingMemo[
+    tuple[str, float, StrikeRule, float, float, str], PutBacktestResult
+] = RefreshingMemo(
+    name="backtest", fresh_s=_BACKTEST_TTL_S, serve_stale_s=_BACKTEST_TTL_S, max_entries=64
+)
+_REGIME_VERDICT_CACHE: RefreshingMemo[
+    tuple[str, float, StrikeRule, float, float, str], RegimeVerdict
+] = RefreshingMemo(
+    name="regime_verdict",
+    fresh_s=_REGIME_VERDICT_TTL_S,
+    serve_stale_s=_REGIME_VERDICT_TTL_S,
+    max_entries=64,
+)
+#: Not prefetched, and one per (asset, notional, lookback): the six rail
+#: assets plus typed tickers fit in 16.
+_SWEEP_CACHE: RefreshingMemo[tuple[str, float, float, str], SweepResponse] = RefreshingMemo(
+    name="sweep", fresh_s=_SWEEP_TTL_S, serve_stale_s=_SWEEP_TTL_S, max_entries=16
+)
 
 #: The metric bake-off (one backtest per screened name, up to the 70-name
 #: universe), keyed by (rule, tenor, years, top_k, as_of). A RefreshingMemo
 #: like the leaderboard's, for the same reasons: the Workspace now reads one
 #: fixed-parameter bake-off on every page load (`_WARM_BAKEOFF`), so a stale
 #: entry is served at once while one refresh recomputes it.
+#: Bounded at 32: the Workspace's one fixed bake-off plus the Bake-off view's
+#: own picks over a day.
 _METRIC_SCREEN_CACHE: RefreshingMemo[
     tuple[StrikeRule, float, float, int, str], MetricScreenComparison
-] = RefreshingMemo(name="metric_screen", fresh_s=15 * 60.0, serve_stale_s=24 * 3600.0)
+] = RefreshingMemo(
+    name="metric_screen", fresh_s=15 * 60.0, serve_stale_s=24 * 3600.0, max_entries=32
+)
 #: The bake-off the Workspace's ranking strip reads: the composite fragility
 #: screen at the app's opening screen (`_WARM_SCREEN`), top 5. Warmed after
 #: the leaderboard each day.
@@ -171,9 +207,10 @@ _WARM_BAKEOFF: tuple[StrikeRule, float, float, int] = (
 #: The out-of-sample signal test (`research/backtest/signal_test.py`), keyed
 #: by (rule, tenor, signal years, top_k, as_of) -- no symbol: the per-name
 #: route reads its record out of this same entry. A RefreshingMemo for the
-#: reasons of the two above.
+#: reasons of the two above. Bounded at 16: the strip's one setting plus the
+#: few a reader changes in a day (each entry holds every name's record).
 _SIGNAL_TEST_CACHE: RefreshingMemo[tuple[StrikeRule, float, float, int, str], SignalTestResult] = (
-    RefreshingMemo(name="signal_test", fresh_s=15 * 60.0, serve_stale_s=24 * 3600.0)
+    RefreshingMemo(name="signal_test", fresh_s=15 * 60.0, serve_stale_s=24 * 3600.0, max_entries=16)
 )
 #: The signal test the Workspace's strip reads (`STRIP_SIGNAL_TEST` in the
 #: frontend's putlab/types.ts): 0.10 delta, 4-week puts, 4 years, top 5 --
@@ -212,46 +249,68 @@ def _in_screen_slot[T](what: str, compute: Callable[[], T]) -> Callable[[], T]:
 #: The accuracy panel's residual comes from replaying 438 monthly PPUT rolls,
 #: which is far too expensive to redo per request and depends only on the
 #: as-of date. Memoized separately from the report so every asset and every
-#: parameter combination on the same day shares one replication.
-_REPLICATION_CACHE: dict[str, tuple[float, list[IndexReplicationResult]]] = {}
+#: parameter combination on the same day shares one replication. Keyed on the
+#: date alone, so 8 holds today and a few pinned past dates.
 _REPLICATION_TTL_S = 900.0
-_ACCURACY_CACHE: dict[tuple[str, float, float, float, str], tuple[float, AccuracyReport]] = {}
+_REPLICATION_CACHE: RefreshingMemo[str, list[IndexReplicationResult]] = RefreshingMemo(
+    name="replication",
+    fresh_s=_REPLICATION_TTL_S,
+    serve_stale_s=_REPLICATION_TTL_S,
+    max_entries=8,
+)
+#: Read for the cockpit's primary combo only (not prefetched): 32.
 _ACCURACY_TTL_S = 120.0
+_ACCURACY_CACHE: RefreshingMemo[tuple[str, float, float, float, str], AccuracyReport] = (
+    RefreshingMemo(
+        name="accuracy", fresh_s=_ACCURACY_TTL_S, serve_stale_s=_ACCURACY_TTL_S, max_entries=32
+    )
+)
 
 #: The Surface reads one ~20k-row chain session plus one OHLCV series; bronze
 #: is immutable for a given as_of, so memoize on (asset, m, tenor, as_of).
-_SURFACE_CACHE: dict[tuple[str, float, float, str], tuple[float, SurfaceResponse]] = {}
+#: Both it and the strike preview are read for the primary combo only: 32.
 _SURFACE_TTL_S = 120.0
-_PREVIEW_CACHE: dict[tuple[str, float, float, str], tuple[float, StrikePreview]] = {}
+_SURFACE_CACHE: RefreshingMemo[tuple[str, float, float, str], SurfaceResponse] = RefreshingMemo(
+    name="surface", fresh_s=_SURFACE_TTL_S, serve_stale_s=_SURFACE_TTL_S, max_entries=32
+)
 #: As the Surface: both read one chain session that changes once a day.
 _PREVIEW_TTL_S = 120.0
+_PREVIEW_CACHE: RefreshingMemo[tuple[str, float, float, str], StrikePreview] = RefreshingMemo(
+    name="strike_preview", fresh_s=_PREVIEW_TTL_S, serve_stale_s=_PREVIEW_TTL_S, max_entries=32
+)
 
 #: The Book blends three programs at eleven hedge ratios over two windows
 #: and three dividend yields -- a few seconds of pandas that depends only on
-#: the as-of date, so it shares the replication cache's TTL.
-_OVERLAY_CACHE: dict[str, tuple[float, HedgeOverlayResponse]] = {}
+#: the as-of date, so it shares the replication cache's TTL, and its bound.
+_OVERLAY_CACHE: RefreshingMemo[str, HedgeOverlayResponse] = RefreshingMemo(
+    name="overlay",
+    fresh_s=_REPLICATION_TTL_S,
+    serve_stale_s=_REPLICATION_TTL_S,
+    max_entries=8,
+)
 
 #: The contributions plan re-runs every rolling start at four yields (~2 s on
-#: PPUT's 40 years); it depends only on its parameters and the as-of date.
-#: Both plan endpoints share it; the key leads with the endpoint's name.
-_PLAN_CACHE: dict[tuple[object, ...], tuple[float, Any]] = {}
-#: Plan inputs are free-form numbers, so unlike the as-of-keyed caches these
-#: could grow per keystroke; past this many entries the cache starts over.
-_PLAN_CACHE_MAX = 256
+#: PPUT's 40 years); it depends only on its parameters and the as-of date, at
+#: the replication cache's TTL. One memo per plan endpoint, each key leading
+#: with the endpoint's name. Plan inputs are free-form numbers, so these grow
+#: per keystroke: 128 each, the old shared cache's 256 between them.
+_BOOK_PLAN_CACHE: RefreshingMemo[tuple[str, PlanRequest, str], BookPlanResponse] = RefreshingMemo(
+    name="plan.book",
+    fresh_s=_REPLICATION_TTL_S,
+    serve_stale_s=_REPLICATION_TTL_S,
+    max_entries=128,
+)
+_MODEL_PLAN_CACHE: RefreshingMemo[
+    tuple[str, float, float, float, float, int, str], ModelPlanResponse
+] = RefreshingMemo(
+    name="plan.model",
+    fresh_s=_REPLICATION_TTL_S,
+    serve_stale_s=_REPLICATION_TTL_S,
+    max_entries=128,
+)
 
 
-def _plan_cache_get(key: tuple[object, ...]) -> Any | None:
-    hit = _PLAN_CACHE.get(key)
-    return hit[1] if hit is not None and hit[0] > time.monotonic() else None
-
-
-def _plan_cache_put(key: tuple[object, ...], response: object) -> None:
-    if len(_PLAN_CACHE) >= _PLAN_CACHE_MAX:
-        _PLAN_CACHE.clear()
-    _PLAN_CACHE[key] = (time.monotonic() + _REPLICATION_TTL_S, response)
-
-
-def _plan_outcome_fields(plan: Any) -> dict[str, object]:
+def _plan_outcome_fields(plan: BookPlanResult | ModelPlanResult) -> dict[str, object]:
     """The window and rolling fields both plan endpoints log."""
     w, r = plan.window, plan.rolling
     return {
@@ -270,10 +329,6 @@ def _plan_outcome_fields(plan: Any) -> dict[str, object]:
 #: A plan amount past this is a typo or an overflow probe, not a plan; it is
 #: refused (422) before ``inf`` can reach the IRR solver.
 MAX_PLAN_AMOUNT = 1e9
-
-
-def _resolve_as_of(as_of: dt.date | None) -> dt.date:
-    return as_of or dt.datetime.now(dt.UTC).date()
 
 
 def _leg_name(key: LegTag | AssumedYieldTag) -> str:
@@ -403,19 +458,39 @@ def _log_run(
 @router.get("/api/putlab/backtest")
 def putlab_backtest(
     *,
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
+    asset: AssetQuery,
     notional: float = Query(default=1000.0, gt=0, le=1_000_000),
     rule: StrikeRule = Depends(_strike_rule("moneyness", 5.0)),
-    tenor_weeks: float = Query(default=4.0, gt=0, le=52),
-    years: float = Query(default=4.0, gt=0, le=20, description="Lookback window."),
-    as_of: dt.date | None = Query(default=None, description="Simulation date; defaults to today."),
-    store: LakeStore = Depends(get_lake_store),
+    tenor_weeks: TenorWeeks = 4.0,
+    years: Years = 4.0,
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> PutBacktestResult:
-    resolved = _resolve_as_of(as_of)
     cache_key = (asset, notional, rule, tenor_weeks, years, resolved.isoformat())
-    hit = _BACKTEST_CACHE.get(cache_key)
-    if hit is not None and hit[0] > time.monotonic():
-        return hit[1]
+    return _BACKTEST_CACHE.get(
+        cache_key,
+        lambda: _compute_backtest(
+            store,
+            asset=asset,
+            notional=notional,
+            rule=rule,
+            tenor_weeks=tenor_weeks,
+            years=years,
+            resolved=resolved,
+        ),
+    )
+
+
+def _compute_backtest(
+    store: LakeStore,
+    *,
+    asset: str,
+    notional: float,
+    rule: StrikeRule,
+    tenor_weeks: float,
+    years: float,
+    resolved: dt.date,
+) -> PutBacktestResult:
     try:
         result = compute_put_backtest(
             store,
@@ -447,7 +522,6 @@ def putlab_backtest(
             "code_sha": get_settings().code_sha,
         }
     )
-    _BACKTEST_CACHE[cache_key] = (time.monotonic() + _BACKTEST_TTL_S, result)
     _log_run(
         store,
         "putlab.backtest",
@@ -501,17 +575,25 @@ def _benchmark_buy_and_hold(
 
 @router.get("/api/putlab/sweep")
 def putlab_sweep(
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
+    *,
+    asset: AssetQuery,
     notional: float = Query(default=1000.0, gt=0, le=1_000_000),
-    years: float = Query(default=4.0, gt=0, le=20),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    years: Years = 4.0,
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> SweepResponse:
-    resolved = _resolve_as_of(as_of)
     cache_key = (asset, notional, years, resolved.isoformat())
-    hit = _SWEEP_CACHE.get(cache_key)
-    if hit is not None and hit[0] > time.monotonic():
-        return hit[1]
+    return _SWEEP_CACHE.get(
+        cache_key,
+        lambda: _compute_sweep(
+            store, asset=asset, notional=notional, years=years, resolved=resolved
+        ),
+    )
+
+
+def _compute_sweep(
+    store: LakeStore, *, asset: str, notional: float, years: float, resolved: dt.date
+) -> SweepResponse:
     # Read the as-of price path ONCE, then roll every cell over it (one lake
     # read for the whole grid) instead of re-reading per cell.
     try:
@@ -541,7 +623,7 @@ def putlab_sweep(
         params={"notional": notional, "years": years},
         outputs={"n_cells": len(cells), "benchmark_annualized": bench_annualized},
     )
-    response = SweepResponse(
+    return SweepResponse(
         asset=asset,
         as_of=resolved,
         notional=notional,
@@ -552,26 +634,44 @@ def putlab_sweep(
         benchmark_total=bench_total,
         model_priced_max_moneyness_pct=MODEL_PRICED_MAX_MONEYNESS_PCT,
     )
-    _SWEEP_CACHE[cache_key] = (time.monotonic() + _SWEEP_TTL_S, response)
-    return response
 
 
 @router.get("/api/putlab/regime-verdict")
 def putlab_regime_verdict(
     *,
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
+    asset: AssetQuery,
     notional: float = Query(default=1000.0, gt=0, le=1_000_000),
     rule: StrikeRule = Depends(_strike_rule("moneyness", 5.0)),
-    tenor_weeks: float = Query(default=4.0, gt=0, le=52),
-    years: float = Query(default=4.0, gt=0, le=20),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    tenor_weeks: TenorWeeks = 4.0,
+    years: Years = 4.0,
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> RegimeVerdict:
-    resolved = _resolve_as_of(as_of)
     cache_key = (asset, notional, rule, tenor_weeks, years, resolved.isoformat())
-    hit = _REGIME_VERDICT_CACHE.get(cache_key)
-    if hit is not None and hit[0] > time.monotonic():
-        return hit[1]
+    return _REGIME_VERDICT_CACHE.get(
+        cache_key,
+        lambda: _compute_regime_verdict(
+            store,
+            asset=asset,
+            notional=notional,
+            rule=rule,
+            tenor_weeks=tenor_weeks,
+            years=years,
+            resolved=resolved,
+        ),
+    )
+
+
+def _compute_regime_verdict(
+    store: LakeStore,
+    *,
+    asset: str,
+    notional: float,
+    rule: StrikeRule,
+    tenor_weeks: float,
+    years: float,
+    resolved: dt.date,
+) -> RegimeVerdict:
     try:
         result = compute_regime_verdict(
             store,
@@ -589,7 +689,6 @@ def putlab_regime_verdict(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except UnreachableDeltaError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    _REGIME_VERDICT_CACHE[cache_key] = (time.monotonic() + _REGIME_VERDICT_TTL_S, result)
     _log_run(
         store,
         "putlab.regime_verdict",
@@ -614,40 +713,31 @@ def putlab_regime_verdict(
 
 
 @router.get("/api/putlab/cadence")
-def putlab_cadence(
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
-) -> OptionsCadence:
-    return resolve_cadence(store, asset, as_of=_resolve_as_of(as_of))
+def putlab_cadence(asset: AssetQuery, resolved: AsOfDep, store: LakeStoreDep) -> OptionsCadence:
+    return resolve_cadence(store, asset, as_of=resolved)
 
 
 @router.get("/api/putlab/regimes")
-def putlab_regimes(
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
-) -> RegimeTimelineView:
+def putlab_regimes(resolved: AsOfDep, store: LakeStoreDep) -> RegimeTimelineView:
     """The market-regime history for the cockpit panel — the current regime
     plus run-length-encoded calm/elevated/crisis bands. VIX-based, escalated
     by credit-spread stress wherever HY OAS history is available (the union
     of `credit` partitions plus `credit_archive`, ADR 0034)
     (`research/regimes/timeline.py:compute_regime_timeline`)."""
     try:
-        return compute_regime_view(store, as_of=_resolve_as_of(as_of))
+        return compute_regime_view(store, as_of=resolved)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/api/putlab/data-quality")
 def putlab_data_quality(
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    asset: AssetQuery, resolved: AsOfDep, store: LakeStoreDep
 ) -> DataQualityReport:
     """Flag bad ticks (spike-and-revert) and stale runs in the asset's price
     history, so a print error can't silently skew a verdict."""
     try:
-        return assess_asset_quality(store, asset=asset, as_of=_resolve_as_of(as_of))
+        return assess_asset_quality(store, asset=asset, as_of=resolved)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -661,10 +751,10 @@ def _cached_replications(store: LakeStore, as_of: dt.date) -> list[IndexReplicat
     rediscover that would be the slowest possible way to serve a null, so the
     empty result is cached with the same TTL as a hit.
     """
-    key = as_of.isoformat()
-    hit = _REPLICATION_CACHE.get(key)
-    if hit is not None and hit[0] > time.monotonic():
-        return hit[1]
+    return _REPLICATION_CACHE.get(as_of.isoformat(), lambda: _replicate(store, as_of))
+
+
+def _replicate(store: LakeStore, as_of: dt.date) -> list[IndexReplicationResult]:
     results: list[IndexReplicationResult] = []
     for symbol in RESIDUAL_PROGRAMS:
         try:
@@ -677,18 +767,18 @@ def _cached_replications(store: LakeStore, as_of: dt.date) -> list[IndexReplicat
                 as_of=as_of,
                 reason=str(exc),
             )
-    _REPLICATION_CACHE[key] = (time.monotonic() + _REPLICATION_TTL_S, results)
     return results
 
 
 @router.get("/api/putlab/accuracy")
 def putlab_accuracy(
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
-    moneyness_pct: float = Query(default=5.0, gt=0, lt=100),
-    tenor_weeks: float = Query(default=4.0, gt=0, le=52),
-    years: float = Query(default=4.0, gt=0, le=20, description="Lookback window."),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    *,
+    asset: AssetQuery,
+    moneyness_pct: Moneyness = 5.0,
+    tenor_weeks: TenorWeeks = 4.0,
+    years: Years = 4.0,
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> AccuracyReport:
     """How wrong the matching backtest is likely to be.
 
@@ -699,12 +789,29 @@ def putlab_accuracy(
     input is reported as a missing input, because a silent accuracy panel is
     indistinguishable from an accurate result.
     """
-    resolved = _resolve_as_of(as_of)
     key = (asset, moneyness_pct, tenor_weeks, years, resolved.isoformat())
-    hit = _ACCURACY_CACHE.get(key)
-    if hit is not None and hit[0] > time.monotonic():
-        return hit[1]
+    return _ACCURACY_CACHE.get(
+        key,
+        lambda: _compute_accuracy(
+            store,
+            asset=asset,
+            moneyness_pct=moneyness_pct,
+            tenor_weeks=tenor_weeks,
+            years=years,
+            resolved=resolved,
+        ),
+    )
 
+
+def _compute_accuracy(
+    store: LakeStore,
+    *,
+    asset: str,
+    moneyness_pct: float,
+    tenor_weeks: float,
+    years: float,
+    resolved: dt.date,
+) -> AccuracyReport:
     report = compute_accuracy_report(
         store,
         asset=asset,
@@ -714,7 +821,6 @@ def putlab_accuracy(
         tenor_weeks=tenor_weeks,
         replications=_cached_replications(store, resolved),
     )
-    _ACCURACY_CACHE[key] = (time.monotonic() + _ACCURACY_TTL_S, report)
     _log_run(
         store,
         "putlab.accuracy",
@@ -733,12 +839,11 @@ def putlab_accuracy(
 
 
 @router.post("/api/putlab/portfolio")
-def putlab_portfolio(
-    body: PortfolioRequest,
-    store: LakeStore = Depends(get_lake_store),
-) -> PortfolioResult:
+def putlab_portfolio(body: PortfolioRequest, now: NowDep, store: LakeStoreDep) -> PortfolioResult:
     """Backtest a weighted mix of OOM-put legs as one blended hedge."""
-    resolved = _resolve_as_of(body.as_of)
+    # The date arrives in the body, not as a query, so not through AsOfDep:
+    # the same resolution over the same clock.
+    resolved = body.as_of or now.date()
     try:
         result = run_portfolio(
             store,
@@ -787,7 +892,7 @@ def _rank_cached(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-def warm_leaderboard(store: LakeStore) -> None:
+def warm_leaderboard(store: LakeStore, *, now: Callable[[], dt.datetime] = get_now) -> None:
     """Screen the app's opening ranking, then the Workspace's bake-off line,
     then start warming its signal test, so the first visitor after a deploy
     waits for none of them.
@@ -798,8 +903,11 @@ def warm_leaderboard(store: LakeStore) -> None:
     `_SCREEN_SLOT` is not fair -- background warms could let a later screen
     take the slot first. A failed screen is logged and does not stop the
     warms after it or the daily loop.
+
+    Each date is ``now``'s, the API's one clock (``deps.get_now``), so a warm
+    fills the key an as-of-less request resolves to.
     """
-    key = (*_WARM_SCREEN, _resolve_as_of(None).isoformat())
+    key = (*_WARM_SCREEN, now().date().isoformat())
     try:
         _LEADERBOARD_CACHE.get(key, _screen(store, key), miss_reason="warm")
     except Exception:
@@ -811,25 +919,25 @@ def warm_leaderboard(store: LakeStore) -> None:
     # Read the date again before each step: the screen above blocks, and if it
     # ran past midnight UTC the next should warm the day that has begun, not
     # the one that ended (which no reader will ask for).
-    bakeoff_key = (*_WARM_BAKEOFF, _resolve_as_of(None).isoformat())
+    bakeoff_key = (*_WARM_BAKEOFF, now().date().isoformat())
     try:
         _METRIC_SCREEN_CACHE.get(bakeoff_key, _bakeoff(store, bakeoff_key), miss_reason="warm")
     except Exception:
         # Same process boundary as above; the signal test still warms.
         logger.exception("event=putlab.bakeoff_warm_failed")
-    signal_key = (*_WARM_SIGNAL_TEST, _resolve_as_of(None).isoformat())
+    signal_key = (*_WARM_SIGNAL_TEST, now().date().isoformat())
     _SIGNAL_TEST_CACHE.warm(signal_key, _signal_test(store, signal_key))
 
 
 #: How long after midnight UTC the next day's ranking is warmed: past the date
-#: change, so ``_resolve_as_of`` already answers the new day.
+#: change, so ``now`` already answers the new day.
 _WARM_AFTER_MIDNIGHT = dt.timedelta(minutes=1)
 
 
 def warm_leaderboard_daily(
     store: LakeStore,
     *,
-    now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
+    now: Callable[[], dt.datetime] = get_now,
     sleep: Callable[[float], None] = time.sleep,
     rounds: int | None = None,
 ) -> None:
@@ -844,7 +952,8 @@ def warm_leaderboard_daily(
     sleep measured from a second read after it: the warm blocks for a whole
     screen, so scheduling from the later read could skip a day when the warm
     crosses midnight, and sleeping from the earlier read would drift later by
-    the warm's length every day.
+    the warm's length every day. The same ``now`` dates each warm, so the
+    schedule and the warmed date cannot disagree.
     """
     done = 0
     while rounds is None or done < rounds:
@@ -852,7 +961,7 @@ def warm_leaderboard_daily(
         next_warm = (started + dt.timedelta(days=1)).replace(
             hour=0, minute=0, second=0, microsecond=0
         ) + _WARM_AFTER_MIDNIGHT
-        warm_leaderboard(store)
+        warm_leaderboard(store, now=now)
         log_event(logger, "putlab.leaderboard_warm_scheduled", next_warm=next_warm.isoformat())
         done += 1
         sleep(max(0.0, (next_warm - now()).total_seconds()))
@@ -955,13 +1064,14 @@ def _signal_test(
 
 @router.get("/api/putlab/roll-schedule/marked")
 def putlab_roll_schedule_marked(
-    moneyness_pct: float = Query(default=5.0, gt=0, lt=100),
-    tenor_weeks: float = Query(default=4.0, gt=0, le=52),
-    years: float = Query(default=4.0, gt=0, le=20),
+    *,
+    moneyness_pct: Moneyness = 5.0,
+    tenor_weeks: TenorWeeks = 4.0,
+    years: Years = 4.0,
     notional: float = Query(default=1000.0, gt=0, le=1_000_000),
     top_k: int = Query(default=10, ge=1, le=50),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> MarkedSchedule:
     """The same order intent, priced against the **listed** chain.
 
@@ -988,10 +1098,9 @@ def putlab_roll_schedule_marked(
         years=years,
         notional=notional,
         top_k=top_k,
-        as_of=as_of,
+        resolved=resolved,
         store=store,
     )
-    resolved = _resolve_as_of(as_of)
     try:
         chain = store.read_bronze_as_of(OPTION_CHAIN_DATASET, resolved)
     except LookupError:
@@ -1013,13 +1122,14 @@ def putlab_roll_schedule_marked(
 
 @router.get("/api/putlab/roll-schedule")
 def putlab_roll_schedule(
-    moneyness_pct: float = Query(default=5.0, gt=0, lt=100),
-    tenor_weeks: float = Query(default=4.0, gt=0, le=52),
-    years: float = Query(default=4.0, gt=0, le=20),
+    *,
+    moneyness_pct: Moneyness = 5.0,
+    tenor_weeks: TenorWeeks = 4.0,
+    years: Years = 4.0,
     notional: float = Query(default=1000.0, gt=0, le=1_000_000),
     top_k: int = Query(default=10, ge=1, le=50),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> RollSchedule:
     """The top strategies as placeable order intent.
 
@@ -1034,7 +1144,6 @@ def putlab_roll_schedule(
     this in ``execution_notes`` so a consumer that never reads this docstring
     still cannot get it wrong.
     """
-    resolved = _resolve_as_of(as_of)
     ranking = _rank_cached(
         store,
         moneyness_pct=moneyness_pct,
@@ -1099,16 +1208,16 @@ def putlab_roll_schedule(
 
 @router.get("/api/putlab/leaderboard")
 def putlab_leaderboard(
-    moneyness_pct: float = Query(default=5.0, gt=0, lt=100),
-    tenor_weeks: float = Query(default=4.0, gt=0, le=52),
-    years: float = Query(default=4.0, gt=0, le=20),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    *,
+    moneyness_pct: Moneyness = 5.0,
+    tenor_weeks: TenorWeeks = 4.0,
+    years: Years = 4.0,
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> UniverseRanking:
     """Rank the whole universe by return on premium at this strike/tenor —
     "which names' OOM puts got the best results" — each tagged with its
     cross-regime verdict."""
-    resolved = _resolve_as_of(as_of)
     # Ranking the universe is a strike x tenor sweep per name, minutes cold;
     # the memo (stale-while-revalidate, single flight) keeps visits from
     # waiting on it. Shared with the roll-schedule route.
@@ -1143,17 +1252,17 @@ def putlab_leaderboard(
 
 @router.get("/api/putlab/metric-screen")
 def putlab_metric_screen(
+    *,
     rule: StrikeRule = Depends(_strike_rule("moneyness", 10.0)),
-    tenor_weeks: float = Query(default=4.0, gt=0, le=52),
-    years: float = Query(default=4.0, gt=0, le=20),
+    tenor_weeks: TenorWeeks = 4.0,
+    years: Years = 4.0,
     top_k: int = Query(default=5, ge=2, le=15),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> MetricScreenComparison:
     """The metric bake-off (``docs/END_STATE.md`` §4 Q1) — which fragility
     metric best sorted realized OOM-put payoffs over the lookback. An in-sample
     cross-sectional association (a screen chooser), not a forward backtest."""
-    resolved = _resolve_as_of(as_of)
     # One backtest per screened name (up to the 70-name universe);
     # deterministic given the immutable bronze, so the memo (stale-while-
     # revalidate, single flight, shared screen slot) serves repeats at once.
@@ -1179,19 +1288,21 @@ class _SignalTestRequest:
     tenor_weeks: float
     signal_years: float
     top_k: int
-    as_of: dt.date | None
+    #: Resolved: the date the request asked for, else today in UTC.
+    as_of: dt.date
 
 
 def _signal_test_request(
+    *,
     rule: StrikeRule = Depends(_strike_rule("delta", 10.0)),
-    tenor_weeks: float = Query(default=4.0, gt=0, le=52),
-    signal_years: float = Query(default=4.0, gt=0, le=20),
+    tenor_weeks: TenorWeeks = 4.0,
+    signal_years: Years = 4.0,
     top_k: int = Query(default=5, ge=2, le=15),
-    as_of: dt.date | None = Query(default=None),
+    resolved: AsOfDep,
 ) -> _SignalTestRequest:
     """The query parameters both signal-test routes take, validated as
     `/metric-screen` validates its own."""
-    return _SignalTestRequest(rule, tenor_weeks, signal_years, top_k, as_of)
+    return _SignalTestRequest(rule, tenor_weeks, signal_years, top_k, resolved)
 
 
 def _read_signal_test(store: LakeStore, req: _SignalTestRequest) -> SignalTestResult:
@@ -1203,7 +1314,7 @@ def _read_signal_test(store: LakeStore, req: _SignalTestRequest) -> SignalTestRe
         req.tenor_weeks,
         req.signal_years,
         req.top_k,
-        _resolve_as_of(req.as_of).isoformat(),
+        req.as_of.isoformat(),
     )
     try:
         result = _SIGNAL_TEST_CACHE.get(cache_key, _signal_test(store, cache_key))
@@ -1217,7 +1328,8 @@ def _read_signal_test(store: LakeStore, req: _SignalTestRequest) -> SignalTestRe
 @router.get("/api/putlab/signal-test")
 def putlab_signal_test(
     req: _SignalTestRequest = Depends(_signal_test_request),
-    store: LakeStore = Depends(get_lake_store),
+    *,
+    store: LakeStoreDep,
 ) -> SignalTestResult:
     """The out-of-sample test of the fragility signal (docs/adr/0033): at each
     rebalance, rank names on what was knowable then and buy the top-k puts,
@@ -1230,7 +1342,8 @@ def putlab_signal_test(
 def putlab_signal_test_symbol(
     symbol: str,
     req: _SignalTestRequest = Depends(_signal_test_request),
-    store: LakeStore = Depends(get_lake_store),
+    *,
+    store: LakeStoreDep,
 ) -> NameRecord:
     """One name's slice of the signal test, from the same memo entry as
     `/signal-test` (never a second compute). 404 if the name is not in it."""
@@ -1244,11 +1357,12 @@ def putlab_signal_test_symbol(
 
 @router.get("/api/putlab/surface")
 def putlab_surface(
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
-    moneyness_pct: float = Query(default=5.0, gt=0, lt=100),
+    *,
+    asset: AssetQuery,
+    moneyness_pct: Moneyness = 5.0,
     tenor_days: float = Query(default=30.0, gt=0, le=180),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> SurfaceResponse:
     """The Paretan Surface: the implied tail index at three anchors beside the
     realised one, the ladder, and the survival curves behind them.
@@ -1257,11 +1371,22 @@ def putlab_surface(
     never the optionsDX panel, whose load would exhaust the 1 GB VM. Anchors are
     picked by fixed moneyness (the payload says so); every refusal is a value.
     """
-    resolved = _resolve_as_of(as_of)
-    cache_key = (asset.lower(), moneyness_pct, tenor_days, resolved.isoformat())
-    hit = _SURFACE_CACHE.get(cache_key)
-    if hit is not None and hit[0] > time.monotonic():
-        return hit[1]
+    cache_key = (asset, moneyness_pct, tenor_days, resolved.isoformat())
+    return _SURFACE_CACHE.get(
+        cache_key,
+        lambda: _compute_surface(
+            store,
+            asset=asset,
+            moneyness_pct=moneyness_pct,
+            tenor_days=tenor_days,
+            resolved=resolved,
+        ),
+    )
+
+
+def _compute_surface(
+    store: LakeStore, *, asset: str, moneyness_pct: float, tenor_days: float, resolved: dt.date
+) -> SurfaceResponse:
     try:
         chain = store.read_bronze_as_of(OPTION_CHAIN_DATASET, resolved)
     except LookupError as exc:
@@ -1308,7 +1433,7 @@ def putlab_surface(
         realised_alpha=reading.realised.alpha if reading.realised else None,
         alpha_gap=reading.alpha_gap,
     )
-    response = SurfaceResponse(
+    return SurfaceResponse(
         asset=asset,
         as_of=resolved,
         chain_snapshot=chain_snapshot,
@@ -1316,17 +1441,16 @@ def putlab_surface(
         code_sha=code_sha,
         surface=reading,
     )
-    _SURFACE_CACHE[cache_key] = (time.monotonic() + _SURFACE_TTL_S, response)
-    return response
 
 
 @router.get("/api/putlab/strike-preview")
 def putlab_strike_preview(
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
+    *,
+    asset: AssetQuery,
     target_delta: float = Query(default=0.10, ge=MIN_TARGET_DELTA, le=MAX_TARGET_DELTA),
-    tenor_weeks: float = Query(default=4.0, gt=0, le=52),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    tenor_weeks: TenorWeeks = 4.0,
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> StrikePreview:
     """Today's strike for a delta target, at realised vol (what the backtest
     picks) beside the market's (our convention on the chain's implied vol).
@@ -1335,14 +1459,24 @@ def putlab_strike_preview(
     asset is collected, ``option_chain_snapshot`` (one session) -- never the
     optionsDX panel (ADR 0027 §5). A missing chain is a status, not an error.
     """
-    resolved = _resolve_as_of(as_of)
-    # One spelling of the name for the key AND the answer, so "SPY" after
-    # "spy" is served exactly what a fresh "SPY" would be.
-    asset = asset.lower()
+    # `AssetQuery` lower-cases the name, so "SPY" after "spy" is served exactly
+    # what a fresh "SPY" would be: one spelling for the key AND the answer.
     cache_key = (asset, target_delta, tenor_weeks, resolved.isoformat())
-    hit = _PREVIEW_CACHE.get(cache_key)
-    if hit is not None and hit[0] > time.monotonic():
-        return hit[1]
+    return _PREVIEW_CACHE.get(
+        cache_key,
+        lambda: _compute_strike_preview(
+            store,
+            asset=asset,
+            target_delta=target_delta,
+            tenor_weeks=tenor_weeks,
+            resolved=resolved,
+        ),
+    )
+
+
+def _compute_strike_preview(
+    store: LakeStore, *, asset: str, target_delta: float, tenor_weeks: float, resolved: dt.date
+) -> StrikePreview:
     try:
         prices, realized_vol = load_ohlcv_series(store, asset, resolved)
     except LookupError as exc:
@@ -1383,15 +1517,11 @@ def putlab_strike_preview(
         market_strike=preview.market.strike if preview.market else None,
         market_status=preview.market_status,
     )
-    _PREVIEW_CACHE[cache_key] = (time.monotonic() + _PREVIEW_TTL_S, preview)
     return preview
 
 
 @router.get("/api/putlab/hedge-overlay")
-def putlab_hedge_overlay(
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
-) -> HedgeOverlayResponse:
+def putlab_hedge_overlay(resolved: AsOfDep, store: LakeStoreDep) -> HedgeOverlayResponse:
     """The Book: Rodman's Paradox, tested: S&P 500 total return blended with each hedged
     Cboe program at every hedge ratio, whether any mix out-grows both ends,
     and how much of the book to hold.
@@ -1402,15 +1532,15 @@ def putlab_hedge_overlay(
     the last two may be absent, which degrades the answer, never fails it.
     404 only when there is no Cboe snapshot.
     """
-    resolved = _resolve_as_of(as_of)
     # Keyed on the date only, like every memo here (PR #157's policy): a new
     # Tiingo or rates snapshot shows up within the TTL, and the response always
     # names the snapshots it was built from, so a cached answer is never
-    # mislabelled -- it is at most one ingest old.
-    key = resolved.isoformat()
-    hit = _OVERLAY_CACHE.get(key)
-    if hit is not None and hit[0] > time.monotonic():
-        return hit[1]
+    # mislabelled -- it is at most one ingest old. A plain TTL, never served
+    # stale, so that bound holds.
+    return _OVERLAY_CACHE.get(resolved.isoformat(), lambda: _compute_hedge_overlay(store, resolved))
+
+
+def _compute_hedge_overlay(store: LakeStore, resolved: dt.date) -> HedgeOverlayResponse:
     try:
         overlay = compute_hedge_overlay(store, as_of=resolved)
     except OverlayDataMissing as exc:
@@ -1475,7 +1605,6 @@ def putlab_hedge_overlay(
         },
         **{f"{symbol}_missing": reason for symbol, reason in overlay.missing.items()},
     )
-    _OVERLAY_CACHE[key] = (time.monotonic() + _REPLICATION_TTL_S, response)
     return response
 
 
@@ -1489,8 +1618,8 @@ def putlab_book_plan(
     comparator: str = Query(default="spx"),
     horizon_years: int = Query(default=10, ge=1, le=30),
     start: dt.date | None = Query(default=None, description="Illustrated window start."),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> BookPlanResponse:
     """The Book in contributions mode (docs/adr/0027 §3): the same monthly
     cash into a self-financed hedged book or a comparator, with the
@@ -1502,12 +1631,14 @@ def putlab_book_plan(
         raise HTTPException(status_code=422, detail=f"comparator must be one of {COMPARATOR_KEYS}")
     if e0 + monthly <= 0:
         raise HTTPException(status_code=422, detail="a plan needs E0 or a monthly amount")
-    resolved = _resolve_as_of(as_of)
     request = PlanRequest(program, hedge_ratio, e0, monthly, comparator, horizon_years, start)
     key = ("book", request, resolved.isoformat())
-    cached = _plan_cache_get(key)
-    if cached is not None:
-        return cached  # type: ignore[no-any-return]
+    return _BOOK_PLAN_CACHE.get(key, lambda: _compute_book_plan(store, request, resolved))
+
+
+def _compute_book_plan(
+    store: LakeStore, request: PlanRequest, resolved: dt.date
+) -> BookPlanResponse:
     try:
         plan = compute_book_plan(store, request, as_of=resolved)
     except OverlayDataMissing as exc:
@@ -1515,13 +1646,13 @@ def putlab_book_plan(
             logger,
             "api.putlab.book_plan",
             as_of=resolved,
-            program=program,
-            hedge_ratio=hedge_ratio,
-            e0=e0,
-            monthly=monthly,
-            comparator=comparator,
-            horizon_years=horizon_years,
-            start=start or "default",
+            program=request.program,
+            hedge_ratio=request.hedge_ratio,
+            e0=request.e0,
+            monthly=request.monthly,
+            comparator=request.comparator,
+            horizon_years=request.horizon_years,
+            start=request.start or "default",
             refused_404=str(exc),
         )
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -1541,18 +1672,17 @@ def putlab_book_plan(
         tiingo_snapshot=response.tiingo_snapshot or "none",
         dividend_source=plan.dividend.source,
         code_sha=response.code_sha,
-        program=program,
-        hedge_ratio=hedge_ratio,
-        e0=e0,
-        monthly=monthly,
-        comparator=comparator,
-        horizon_years=horizon_years,
-        start=start or "default",
+        program=request.program,
+        hedge_ratio=request.hedge_ratio,
+        e0=request.e0,
+        monthly=request.monthly,
+        comparator=request.comparator,
+        horizon_years=request.horizon_years,
+        start=request.start or "default",
         **_plan_outcome_fields(plan),
         window_outcome=plan.window.outcome if plan.window else "none",
         legs=",".join(f"{_leg_name(y.key)}:{y.share_ahead:.4f}" for y in plan.legs) or "none",
     )
-    _plan_cache_put(key, response)
     return response
 
 
@@ -1564,8 +1694,8 @@ def putlab_book_plan_model(
     monthly: float = Query(default=500.0, gt=0, le=MAX_PLAN_AMOUNT, description="Paid in monthly."),
     put_share: float = Query(default=1.0, gt=0, le=1, description="Share of X spent on puts."),
     horizon_years: int = Query(default=10, ge=1, le=30),
-    as_of: dt.date | None = Query(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> ModelPlanResponse:
     """The Book's model-priced, contribution-funded plan (docs/adr/0027 §2-3):
     a share of each month's X buys S&P 500 puts priced by Black-Scholes at the
@@ -1574,11 +1704,31 @@ def putlab_book_plan_model(
         raise HTTPException(
             status_code=422, detail=f"moneyness_pct must be one of {sorted(MEASURED_VOL_GAP)}"
         )
-    resolved = _resolve_as_of(as_of)
     key = ("model", moneyness_pct, e0, monthly, put_share, horizon_years, resolved.isoformat())
-    cached = _plan_cache_get(key)
-    if cached is not None:
-        return cached  # type: ignore[no-any-return]
+    return _MODEL_PLAN_CACHE.get(
+        key,
+        lambda: _compute_model_plan(
+            store,
+            moneyness_pct=moneyness_pct,
+            e0=e0,
+            monthly=monthly,
+            put_share=put_share,
+            horizon_years=horizon_years,
+            resolved=resolved,
+        ),
+    )
+
+
+def _compute_model_plan(
+    store: LakeStore,
+    *,
+    moneyness_pct: float,
+    e0: float,
+    monthly: float,
+    put_share: float,
+    horizon_years: int,
+    resolved: dt.date,
+) -> ModelPlanResponse:
     try:
         plan = compute_model_plan(
             store,
@@ -1623,5 +1773,4 @@ def putlab_book_plan_model(
         horizon_years=horizon_years,
         **_plan_outcome_fields(plan),
     )
-    _plan_cache_put(key, response)
     return response

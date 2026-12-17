@@ -6,9 +6,8 @@ and the ticker a caller names. A test replaces any of them with
 ``app.dependency_overrides[<provider>]``, keyed on the provider function below
 (``get_lake_store``, ``get_settings``, ...).
 
-Every router outside ``putlab_routes`` takes its inputs from here, and
-``putlab_routes`` imports ``get_lake_store`` as its own until it moves (ADR
-0037 batch 4). The bearer-token gate, ``RequireToken``, is built on
+Every router takes its inputs from here. The bearer-token gate,
+``RequireToken``, is built on
 ``SettingsDep`` but lives in ``api/auth.py`` beside its policy: ``auth``
 imports this module, and this module never imports ``auth``.
 """
