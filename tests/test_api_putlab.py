@@ -2949,16 +2949,24 @@ def test_every_route_reads_the_date_it_was_asked_for_or_the_clocks(
 ) -> None:
     """ADR 0037 Decision 1: the test fails when the resolution is broken.
 
-    Partitions sit on both sides of the pinned clock, and the real wall clock
-    sits on the later one. The truth is the same request served by a lake
-    holding only the earlier partition. An omitted as_of and an explicit
-    as_of of the pinned date must both equal it, so a route, a compute behind
-    its memo, or any read inside one (the accuracy's shared replication) that
-    reads the wall clock or the later partition fails. The later date's
-    answer must differ, or the route would not show the difference.
+    What it pins: the date each route resolves, and the date it hands to its
+    compute (the ``_compute_*`` behind a memo, the accuracy's shared
+    replication). Partitions sit on both sides of the pinned clock, the real
+    wall clock on the later one. The truth is the same request served by a
+    lake holding only the earlier partition; an omitted as_of and an explicit
+    as_of of the pinned date must both equal it, and the later date's answer
+    must differ.
+
+    What it does not pin: point-in-time reads inside the research functions.
+    For ``/metric-screen`` and ``/signal-test`` these fixtures give the same
+    body at both partitions apart from the echoed date, so a read past the
+    as-of inside ``compare_metric_screens`` or ``walk_forward`` passes here
+    (AGENT_TODO.md, 2026-12-17).
     """
     later = dt.datetime.now(dt.UTC).date()  # the wall clock's day
-    pinned = later - dt.timedelta(days=12)
+    # One day before: a read one day past the date it was given already
+    # lands on the later partition.
+    pinned = later - dt.timedelta(days=1)
     earlier = later - dt.timedelta(days=24)
     truth_lake, both_lake = DeltaLakeStore(tmp_path / "truth"), DeltaLakeStore(tmp_path / "both")
     # Monthly listings in the earlier expiry snapshot, weekly in the later,

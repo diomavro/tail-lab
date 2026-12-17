@@ -2902,6 +2902,20 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       Every route resolves through `AsOfDep` (`api/deps.py`); `portfolio`,
       whose date is in its body, resolves over the same `NowDep`, and the
       daily warm takes the same `get_now`. `_resolve_as_of` is gone.
+- [ ] **Pin the point-in-time reads inside the bake-off and the signal test
+      (2026-12-17, ADR 0037 batch 4 review).**
+      `tests/test_api_putlab.py::test_every_route_reads_the_date_it_was_asked_for_or_the_clocks`
+      pins the date every `putlab_routes` read resolves and hands to its
+      compute. It does not pin what the research function reads with that
+      date. Review found that 8 mutants survive there: a `dt.date.max` read
+      inside `research/backtest/metric_screen.py:compare_metric_screens`, and
+      inside `research/backtest/walk_forward.py`'s per-name loads. The cause
+      is the test's fixtures. They give `/metric-screen` and `/signal-test`
+      the same body at both partitions apart from the echoed date.
+      **Fix:** this is research-layer work. Add a future-partition test to
+      each function's own test module, with a later partition that changes
+      its answer. `walk_forward.py` is pinned by ADR 0035's AST digest, so
+      that test must not move any helper in the frozen closure.
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from
       `metric_screen`, and `_returns` from `ranking`. Make them public.
@@ -3611,7 +3625,7 @@ ever go down.
       and `_roll_model_cycles` sit there instead); still worth a parameter-
       object pass on its own merits if a future PR touches that module.
 - [ ] **`api/putlab_routes.py`** — *superseded by `docs/adr/0037`, which is
-      the ADR this item asked for (the file is 1,776 lines as of
+      the ADR this item asked for (the file is 1,780 lines as of
       2026-12-17, after batch 4); its split is that ADR's batch 5. Do not pick it up
       separately.* Original note: it was 669 lines, the largest module in the repo.
       Check whether it is still one thing before it becomes a god module; the
