@@ -1301,16 +1301,11 @@ def load_asof_series(store: LakeStore, asset: str, as_of: dt.date) -> tuple[pd.S
 
     This is the single chokepoint every backtest path reads through —
     ``put_roll``, ``portfolio``, ``ranking``, ``metric_screen`` and the API
-    routes — so the price basis is decided here, once, for all of them.
-    :func:`price_snapshot_ids` names every snapshot it read.
+    routes — so the price basis is decided here, once, for all of them. It
+    reads through :func:`load_asof_prices_cited` (the benchmark's reader) and
+    drops the ids; :func:`price_snapshot_ids` names every snapshot it read.
     """
-    # Deferred, here and in `price_snapshot_ids`, for the cycle described at
-    # the TYPE_CHECKING import above.
-    from tail_lab.research.backtest.quote_fills import with_panel_prehistory
-
-    prices = with_panel_prehistory(
-        store, load_ohlcv_prices(store, asset, as_of), symbol=asset, as_of=as_of
-    )
+    prices, _ = load_asof_prices_cited(store, asset, as_of)
     return prices, trailing_realized_vol(prices)
 
 
@@ -1329,12 +1324,14 @@ def price_snapshot_ids(store: LakeStore, asset: str, as_of: dt.date) -> list[str
 def load_asof_prices_cited(
     store: LakeStore, asset: str, as_of: dt.date
 ) -> tuple[pd.Series, list[str]]:
-    """:func:`load_asof_series`'s price path (no vol proxy), plus the
-    snapshots it was read from, in :func:`price_snapshot_ids`' order: the
-    OHLCV id from that read's own resolution (:func:`load_ohlcv_prices_cited`)
-    and the panel id the splice consulted
-    (``quote_fills.with_panel_prehistory_cited``). Raises ``LookupError``
-    when no OHLCV snapshot is known, as the reader does."""
+    """:func:`load_asof_series`'s price path (no vol proxy; that function
+    reads through this one), plus the snapshots it was read from, in
+    :func:`price_snapshot_ids`' order: the OHLCV id from that read's own
+    resolution (:func:`load_ohlcv_prices_cited`) and the panel id the splice
+    consulted (``quote_fills.with_panel_prehistory_cited``). Raises
+    ``LookupError`` when no OHLCV snapshot is known."""
+    # Deferred, here and in `price_snapshot_ids`, for the cycle described at
+    # the TYPE_CHECKING import above.
     from tail_lab.research.backtest.quote_fills import with_panel_prehistory_cited
 
     closes, ohlcv = load_ohlcv_prices_cited(store, asset, as_of)
