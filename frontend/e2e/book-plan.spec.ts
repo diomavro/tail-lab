@@ -3,6 +3,7 @@ import type { BookPlanResponse } from '../src/api/book'
 import { BOOK_PLAN, BOOK_PLAN_BILLS_REFUSED } from './fixtures/book-plan'
 import { MODEL_PLAN } from './fixtures/model-plan'
 import { apiRequests, mockPutLabApi } from './fixtures/mock-api'
+import { openPanel } from './panel'
 
 // The Book in monthly-contributions mode (docs/adr/0027 §3). The fixture is
 // the real route output on Cboe data through 2026-10-02: PPUT 50% hedged,
@@ -238,7 +239,7 @@ test('an empty lake reads as nothing to plan, not as a verdict', async ({ page }
 
 test('the real-quote plan names its accounting and why stocks are not offered', async ({ page }) => {
   await openPlan(page)
-  await expect(page.getByTestId('accounting')).toHaveText(
+  await expect(openPanel(page).getByTestId('accounting')).toHaveText(
     "Accounting: self-financed — the hedge's premium is paid from the book (docs/adr/0027).",
   )
   await expect(page.getByTestId('no-stocks')).toContainText('split-adjusted prices only')
@@ -268,7 +269,7 @@ test('the model source states its measured error above the numbers', async ({ pa
 
 test('the model source shows its contribution-funded accounting and real verdict', async ({ page }) => {
   await openModel(page)
-  await expect(page.getByTestId('accounting')).toHaveText(
+  await expect(openPanel(page).getByTestId('accounting')).toHaveText(
     "Accounting: contribution-funded — the starting $10,000 buys the S&P 500; all of each month's $500 buys S&P " +
       '500 puts 5% below spot; payoffs are reinvested in it. The comparator puts the same cash into the S&P 500 ' +
       "only. Amounts are in US dollars (a euro investor's result also carries the EUR/USD move); the S&P 500 " +
@@ -381,7 +382,7 @@ test('a model server failure reads as a failure, not as nothing to price', async
 
 test('the model accounting line reads the yield from the payload', async ({ page }) => {
   await openModelWith(page, { ...MODEL_PLAN, plan: { ...MODEL_PLAN.plan, dividend_yield: 0.024 } })
-  await expect(page.getByTestId('accounting')).toContainText('assumed 2.4% dividend yield')
+  await expect(openPanel(page).getByTestId('accounting')).toContainText('assumed 2.4% dividend yield')
 })
 
 test('one start and one period read in the singular, and periods are counted down', async ({ page }) => {
@@ -436,7 +437,7 @@ test('a window missing beside a rolling summary renders nothing rather than cras
   await openPlan(page, { ...BOOK_PLAN, plan: { ...BOOK_PLAN.plan, window: null } } as BookPlanResponse)
   await expect(page.getByTestId('plan-verdict')).toHaveCount(0)
   await expect(page.getByTestId('plan-share')).toHaveCount(0)
-  await expect(page.getByTestId('accounting')).toBeVisible()
+  await expect(openPanel(page).getByTestId('accounting')).toBeVisible()
 })
 
 test('a refused T-bills plan says so once', async ({ page }) => {
@@ -554,7 +555,7 @@ test('the model accounting sentence follows the share and the depth', async ({ p
   await expect(page.getByTestId('plan-share')).toBeVisible()
   await page.getByRole('slider').fill('0.35')
   await page.getByRole('radiogroup', { name: 'Strike depth' }).getByText('10% OTM').click()
-  await expect(page.getByTestId('accounting')).toContainText(
+  await expect(openPanel(page).getByTestId('accounting')).toContainText(
     "35% of each month's $500 buys S&P 500 puts 10% below spot, the rest buys the S&P 500;",
   )
 })
@@ -564,7 +565,7 @@ test('the model page says its shares are not evidence for the criterion, and the
   await expect(page.getByTestId('model-not-evidence')).toContainText(
     'not evidence for the success criterion (docs/adr/0004, docs/adr/0027)',
   )
-  await expect(page.getByTestId('accounting')).toContainText("a euro investor's result also carries the EUR/USD move")
+  await expect(openPanel(page).getByTestId('accounting')).toContainText("a euro investor's result also carries the EUR/USD move")
   await expect(page.getByTestId('model-accuracy')).toContainText('most so in the zero-rate years')
 })
 

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { apiRequests, mockPutLabApi } from './fixtures/mock-api'
+import { openPanel } from './panel'
 
 // The basket builder. Behaviour is unchanged from the old Portfolio panel --
 // leg add/remove/edit, the fragile-basket loader, Top K -- so what these guard
@@ -15,7 +16,7 @@ test.beforeEach(async ({ page }) => {
 test('runs only on an explicit backtest, not on every edit', async ({ page }) => {
   expect(apiRequests(page)).not.toContain('/api/putlab/portfolio')
   await page.getByRole('button', { name: 'Backtest the basket' }).click()
-  await expect(page.locator('.pl-stats')).toBeVisible()
+  await expect(openPanel(page).locator('.pl-stats')).toBeVisible()
   expect(apiRequests(page)).toContain('/api/putlab/portfolio')
 })
 
@@ -28,7 +29,7 @@ test('says the weight is a share of capital over the whole window', async ({ pag
 
 test('reports diversification as the gap between combined and summed drawdown', async ({ page }) => {
   await page.getByRole('button', { name: 'Backtest the basket' }).click()
-  const stats = page.locator('.pl-stats')
+  const stats = openPanel(page).locator('.pl-stats')
   await expect(stats.locator('div', { hasText: /^Return on premium/ }).first()).toContainText('−19%')
   await expect(stats.locator('div', { hasText: /^Net P&L/ }).first()).toContainText('−$8,920')
   await expect(stats.locator('div', { hasText: /^Combined bleed/ }).first()).toContainText('−$6,240')
@@ -61,5 +62,5 @@ test('loads the fragile basket from the live screen', async ({ page }) => {
   await page.getByRole('button', { name: 'Load the fragile basket' }).click()
   // Top 5 of the ranking: TSLA, IWM, XLF, EEM, QQQ.
   await expect(page.locator('.pl-leg')).toHaveCount(5)
-  await expect(page.locator('.pl-stats')).toBeVisible()
+  await expect(openPanel(page).locator('.pl-stats')).toBeVisible()
 })

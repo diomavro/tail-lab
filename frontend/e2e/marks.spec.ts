@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mockPutLabApi } from './fixtures/mock-api'
+import { openPanel } from './panel'
 
 // Marks: where the lake holds a real put quote. What it must never do is
 // draw "nothing collected" and "collected, nobody quoted" the same way -- the
@@ -17,7 +18,7 @@ test.beforeEach(async ({ page }) => {
 
 test('leads with years of usable quotes at the focused depth, split by regime', async ({ page }) => {
   await expect(page.getByTestId('marks-hero')).toContainText('2.0')
-  const hero = page.locator('.pl-hero-sentence')
+  const hero = openPanel(page).locator('.pl-hero-sentence')
   await expect(hero).toContainText('1.0 in calm')
   await expect(hero).toContainText('0.3 in crisis')
 })
@@ -27,7 +28,7 @@ test('tenor and row picks re-read the headline', async ({ page }) => {
   await expect(page.getByTestId('marks-hero')).toContainText('0.0')
   await page.getByText('2–6 weeks').click()
   await page.locator('.pl-marks-row[data-oom="50"] .pl-marks-cell').first().click()
-  await expect(page.locator('.pl-hero .pl-kicker').first()).toContainText('50–52% out')
+  await expect(openPanel(page).locator('.pl-hero .pl-kicker').first()).toContainText('50–52% out')
   await expect(page.getByTestId('marks-hero')).toContainText('0.1')
 })
 
@@ -51,10 +52,10 @@ test('says so when the lake holds nothing for the name', async ({ page }) => {
   // lazy chunk, so its fetch would otherwise race the re-mock below.
   await expect(page.getByTestId('marks-hero')).toBeVisible()
   await mockPutLabApi(page, { noData: ['/api/putlab/marks'] })
-  await page.getByLabel('Name').selectOption('qqq')
+  await openPanel(page).getByLabel('Name').selectOption('qqq')
   await expect(page.getByRole('alert')).toContainText('no put quotes for QQQ')
   // The failed name must not strand the picker: every other name stays offered.
-  await expect(page.getByLabel('Name').locator('option')).toHaveText(['IWM', 'NVDA', 'QQQ', 'SPY', 'TSLA'])
+  await expect(openPanel(page).getByLabel('Name').locator('option')).toHaveText(['IWM', 'NVDA', 'QQQ', 'SPY', 'TSLA'])
 })
 
 // Each ink step is its own colour-mix percentage (22 / 45 / 70 / 100), so the
@@ -120,7 +121,7 @@ test('a row is reachable by keyboard', async ({ page }) => {
   expect((await ring.boundingBox())!.width).toBeGreaterThan(rowBox.width * 0.7)
   await page.getByRole('button', { name: 'Read 30–32% out' }).focus()
   await page.keyboard.press('Enter')
-  await expect(page.locator('.pl-hero .pl-kicker').first()).toContainText('30–32% out')
+  await expect(openPanel(page).locator('.pl-hero .pl-kicker').first()).toContainText('30–32% out')
 })
 
 test('the tooltip sits beside its cell and inside the visible frame, at any width', async ({ page }) => {

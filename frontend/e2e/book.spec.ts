@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { HedgeOverlayResponse, OverlayWindow } from '../src/api/book'
 import { HEDGE_OVERLAY } from './fixtures/hedge-overlay'
 import { apiRequests, mockPutLabApi } from './fixtures/mock-api'
+import { openPanel } from './panel'
 
 // The Book: Rodman's Paradox (Artemis Capital, 2016) tested on Cboe's
 // real-quote hedge programs. The fixture is the real computed result, so the
@@ -81,7 +82,7 @@ test('real data: one section per window, one panel per program, the span actuall
   await expect(vxth.locator('.pl-panel-span')).toHaveText('2006-03-31 to 2016-03-31')
   await expect(page.locator('.pl-lede').filter({ hasText: "Rodman's Paradox" })).toContainText('by more than 1bp a year')
   // Every hedge result names its accounting (README; docs/adr/0027).
-  await expect(page.getByTestId('accounting')).toHaveText(
+  await expect(openPanel(page).getByTestId('accounting')).toHaveText(
     "Accounting: self-financed — the hedge's premium is paid from the book (docs/adr/0027).",
   )
 })
