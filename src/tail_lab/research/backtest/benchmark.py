@@ -36,8 +36,8 @@ class BuyAndHold:
     """The benchmark's buy-and-hold return over the window, and what was read.
 
     ``total``/``annualized`` are ``None`` when there is no benchmark history
-    as of the date, or it is too short; ``snapshot_ids`` is empty only when
-    nothing was read (no OHLCV snapshot known)."""
+    as of the date, or it is too short; ``snapshot_ids`` is empty when no
+    benchmark price path could be read."""
 
     total: float | None
     annualized: float | None

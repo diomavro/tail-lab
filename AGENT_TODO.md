@@ -2845,11 +2845,9 @@ with the evidence — never the implementation.
       test already carry both (`MetricScreenComparison`, `SignalTestResult`).
       **`/api/putlab/backtest` done 2026-11-12**, the Workspace's headline:
       `compute_put_backtest` fills `PutBacktestResult.snapshot_ids` from
-      `put_roll.price_snapshot_ids` plus the dividend snapshot, the SPY
-      benchmark's snapshots are appended when they were read (deduplicated:
-      SPY is its own benchmark; since ADR 0037 batch 6.2 by
-      `research/backtest/benchmark.compute_backtest_vs_benchmark`, from the
-      read's own resolution) and the route stamps `code_sha`. The hero prints
+      `put_roll.price_snapshot_ids` plus the dividend snapshot, the route
+      appends the SPY benchmark's snapshots when it read them (deduplicated:
+      SPY is its own benchmark) and stamps `code_sha`. The hero prints
       "As of … · N bronze snapshots · <sha>" (`hero-provenance`) through
       a new shared `frontend/src/components/putlab/provenance.ts`, which the
       signal test's line now uses too. **Still open:** `/api/putlab/accuracy`,
