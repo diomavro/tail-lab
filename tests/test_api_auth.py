@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from tail_lab.api import (
+    auth,
     coverage_routes,
     deps,
     deribit_routes,
@@ -67,6 +68,23 @@ def test_an_unconfigured_deploy_returns_404_not_401() -> None:
     with pytest.raises(HTTPException) as exc:
         require_bearer_token(_configured(None), f"Bearer {TOKEN}")
     assert exc.value.status_code == 404
+
+
+def test_the_comparison_is_constant_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The token is compared with ``secrets.compare_digest``, and its answer is
+    the decision: a spy that says "no" refuses even the right token. A plain
+    ``==``/``!=`` would leak, through timing, how much of a guess was right."""
+    seen: list[tuple[str, str]] = []
+
+    def spy(a: str, b: str) -> bool:
+        seen.append((a, b))
+        return False
+
+    monkeypatch.setattr(auth.secrets, "compare_digest", spy)
+    with pytest.raises(HTTPException) as exc:
+        require_bearer_token(_configured(), f"Bearer {TOKEN}")
+    assert exc.value.status_code == 401
+    assert seen == [(TOKEN, TOKEN)]
 
 
 # ---- through the app ----------------------------------------------------------

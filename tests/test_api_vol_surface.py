@@ -73,3 +73,20 @@ def test_vix_is_refused(client: TestClient) -> None:
         "/api/putlab/vol-surface", params={"symbol": "vix", "as_of": SESSION.isoformat()}
     )
     assert resp.status_code == 200 and "futures" in resp.json()["refusal"]
+
+
+@pytest.mark.parametrize("symbol", ["../../outside", "spy/../vix", "1spy", "abcdefghijk"])
+def test_a_ticker_that_fails_the_pattern_is_a_422_and_reads_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, symbol: str
+) -> None:
+    """``symbol`` is an ``AssetQuery``: a path in the ticker is refused before
+    it can name a table or take a memo slot."""
+    calls: list[str] = []
+    monkeypatch.setattr(
+        vol_surface_routes, "read_vol_surface", lambda _store, name, _as_of: calls.append(name)
+    )
+    resp = client.get(
+        "/api/putlab/vol-surface", params={"symbol": symbol, "as_of": SESSION.isoformat()}
+    )
+    assert resp.status_code == 422
+    assert calls == []
