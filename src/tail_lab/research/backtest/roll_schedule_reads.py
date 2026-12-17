@@ -5,8 +5,8 @@ this module is the I/O around them. For the top ``top_k`` names of a ranking
 already computed, it reads each name's trailing realised vol (the model
 premium's sigma) and its dividend yield on ``as_of`` (its q), builds the
 schedule, and, for the marked schedule, reads the listed chain to mark it.
-One lake read per leg for the vol, on top of the (cached) screen, rather than
-one per universe member.
+Only the legs are read, on top of the (cached) screen, never every universe
+member.
 
 Point-in-time: every read is an as-of read on the one date given --
 ``put_roll.load_asof_prices_cited`` for the vol, ``dividends.dividend_lookup``
@@ -131,7 +131,9 @@ def compute_roll_schedule(
     ``as_of``.
 
     Only the legs are read: the ``top_k`` rows with the best
-    ``best_annualized``, the order ``build_roll_schedule`` takes them in.
+    ``best_annualized``. (``build_roll_schedule`` also drops a row with no
+    best strike or tenor; such a row is read here but never becomes a leg,
+    and the leg that takes its place carries no model premium.)
     ``ranked`` may be a memo's copy while the q is read fresh: for one memo
     refresh after a weekly Tiingo ingest the premium is quoted on the new q
     and the ranking that picked the leg on the old one, which is why the

@@ -329,6 +329,21 @@ def test_no_dividend_snapshot_quotes_at_q_zero_and_cites_none(tmp_path: Path) ->
     assert got.log_fields(code_sha="x")["premium_dividend_snapshot"] is None
 
 
+def test_a_leg_too_short_for_a_vol_is_read_and_cited_but_not_priced(tmp_path: Path) -> None:
+    """Five sessions give no trailing vol (``REALIZED_VOL_WINDOW`` is 20): the
+    leg carries no model premium, its q is still read, and both reads are
+    cited."""
+    store = DeltaLakeStore(tmp_path)
+    store.write_bronze(dataset_id("xlf"), DAY, _ohlcv("xlf", DAY).tail(5))
+    store.write_bronze(TIINGO, DAY, _tiingo(DAY))
+    got = compute_roll_schedule(
+        store, [_ranked("xlf", 0.1, spot=40.0)], as_of=DAY, top_k=1, **SCREEN
+    )
+    assert got.schedule.legs[0].model_premium is None
+    assert got.price_snapshot_ids == (store.bronze_snapshot_id(dataset_id("xlf"), DAY),)
+    assert got.dividend_snapshot_ids == (store.bronze_snapshot_id(TIINGO, DAY),)
+
+
 def test_only_the_top_k_legs_are_read(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
     _seed_day(store, DAY)
