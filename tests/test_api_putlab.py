@@ -1438,16 +1438,27 @@ def test_surface_404s_without_a_chain_or_a_listed_name(client: TestClient) -> No
     assert client.get("/api/putlab/surface", params={**params, "asset": "qqq"}).status_code == 404
 
 
-def test_surface_never_reads_the_optionsdx_panel(client: TestClient) -> None:
+def test_surface_never_reads_the_optionsdx_panel(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every table the store touches resolves through ``_table_uri``, whichever
+    read method asked (a frame, a cited frame, projected columns, a DuckDB
+    relation), so the spy sees every dataset the route reads."""
     store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
     seen: list[str] = []
-    real = store.read_bronze_as_of
-    store.read_bronze_as_of = lambda d, a: (seen.append(d), real(d, a))[1]  # type: ignore[method-assign]
+    real = store._table_uri
+
+    def spy(key: str) -> str:
+        seen.append(key)
+        return real(key)
+
+    monkeypatch.setattr(store, "_table_uri", spy)
     resp = client.get("/api/putlab/surface", params={"asset": "spy", "as_of": today.isoformat()})
     assert resp.status_code == 200
-    assert seen and not any(d.startswith("optionsdx") for d in seen)
+    assert {"bronze/option_chain_snapshot", "bronze/ohlcv_spy"} <= set(seen)
+    assert not any("optionsdx" in key for key in seen), seen
 
 
 def test_surface_and_strike_preview_never_splice_the_panel(

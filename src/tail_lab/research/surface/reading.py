@@ -1,8 +1,8 @@
 """One name's Surface, assembled: the implied side beside the realised side
 (``AGENT_TODO.md`` P4; ``docs/adr/0026``).
 
-Pure arithmetic over a session of chain quotes and a price series -- the route
-(``api/putlab_routes.py``) reads the lake and calls ``read_surface``. Every
+Pure arithmetic over a session of chain quotes and a price series --
+``reads.compute_surface`` reads the lake and calls ``read_surface``. Every
 outcome that can refuse does so as a value with a reason, so the payload renders
 a refusal exactly like a number (``docs/adr/0026`` §7).
 
@@ -284,8 +284,8 @@ def read_surface(
 
     ``chain`` is one ``option_chain_snapshot`` session; ``prices`` the point-in-
     time close series (``None`` when no OHLCV is known). Returns ``None`` when
-    the name has no listed expiry in the session -- the route turns that into a
-    404, since there is nothing to read.
+    the name has no listed expiry in the session -- ``reads.compute_surface``
+    turns that into a 404 (``DataNotKnown``), since there is nothing to read.
     """
     own = chain[chain["underlying"].str.upper() == underlying.upper()]
     picked = pick_expiry(own, tenor_days)

@@ -80,7 +80,6 @@ from tail_lab.research.backtest.hedge_overlay import (
 from tail_lab.research.backtest.hedge_sizing import SizingAnswer
 from tail_lab.research.backtest.index_leg import AssumedYieldTag, LegTag
 from tail_lab.research.backtest.index_replication import (
-    DEFAULT_DIVIDEND_YIELD,
     IndexReplicationResult,
     compute_index_replication,
 )
@@ -131,7 +130,7 @@ from tail_lab.research.cadence import resolve_cadence
 from tail_lab.research.data_quality import DataQualityReport, assess_asset_quality
 from tail_lab.research.dividends import dividend_lookup, dividend_snapshot_id
 from tail_lab.research.regimes.timeline import RegimeTimelineView, compute_regime_view
-from tail_lab.research.surface.reading import read_surface
+from tail_lab.research.surface.reads import compute_surface
 
 router = APIRouter()
 logger = logging.getLogger("tail_lab.api.putlab")
@@ -1292,8 +1291,9 @@ def putlab_surface(
     """The Paretan Surface: the implied tail index at three anchors beside the
     realised one, the ladder, and the survival curves behind them.
 
-    Reads ONLY ``option_chain_snapshot`` (one session) and ``ohlcv_<asset>``;
-    never the optionsDX panel, whose load would exhaust the 1 GB VM. Anchors are
+    Reads ONLY ``option_chain_snapshot`` (one session), ``ohlcv_<asset>`` and
+    the ``tiingo_eod`` dividend basis (``research/surface/reads.py``); never
+    the optionsDX panel, whose load would exhaust the 1 GB VM. Anchors are
     picked by fixed moneyness (the payload says so); every refusal is a value.
     """
     cache_key = (asset, moneyness_pct, tenor_days, resolved.isoformat())
@@ -1312,59 +1312,18 @@ def putlab_surface(
 def _compute_surface(
     store: LakeStore, *, asset: str, moneyness_pct: float, tenor_days: float, resolved: dt.date
 ) -> SurfaceResponse:
-    try:
-        chain = store.read_bronze_as_of(OPTION_CHAIN_DATASET, resolved)
-    except LookupError as exc:
-        raise HTTPException(
-            status_code=404, detail="no option chain known as of that date"
-        ) from exc
-    try:
-        prices: pd.Series | None = load_ohlcv_series(store, asset, resolved)[0]
-    except LookupError:
-        prices = None
-    # The name's own measured yield; without one, the old flat index-like
-    # yield, labelled "assumed" so the page can say it is wrong for income names.
-    dividend = dividend_lookup(store, asset, resolved).lookup(resolved)
-    measured = dividend.source != "unknown"
-    reading = read_surface(
-        chain,
-        prices,
-        underlying=asset,
-        moneyness_pct=moneyness_pct,
-        tenor_days=tenor_days,
-        r=DEFAULT_RATE,
-        q=dividend.q if measured else DEFAULT_DIVIDEND_YIELD,
-        q_source=dividend.source if measured else "assumed",
+    run = compute_surface(
+        store, asset, as_of=resolved, moneyness_pct=moneyness_pct, tenor_days=tenor_days
     )
-    if reading is None:
-        raise HTTPException(status_code=404, detail=f"no listed expiry for {asset} in the chain")
     code_sha = get_settings().code_sha
-    chain_snapshot = _snapshot(store, OPTION_CHAIN_DATASET, resolved)
-    ohlcv_snapshot = _snapshot(store, dataset_id(asset), resolved)
-    log_event(
-        logger,
-        "api.putlab.surface",
-        dividend_snapshot=dividend_snapshot_id(store, resolved),
-        asset=asset,
-        as_of=resolved,
-        moneyness_pct=moneyness_pct,
-        tenor_days=tenor_days,
-        expiration=reading.expiration,
-        chain_snapshot=chain_snapshot,
-        ohlcv_snapshot=ohlcv_snapshot,
-        code_sha=code_sha,
-        anchors=len(reading.anchors.readings),
-        dispersion=reading.anchors.dispersion,
-        realised_alpha=reading.realised.alpha if reading.realised else None,
-        alpha_gap=reading.alpha_gap,
-    )
+    log_event(logger, "api.putlab.surface", **run.log_fields(code_sha=code_sha))
     return SurfaceResponse(
         asset=asset,
         as_of=resolved,
-        chain_snapshot=chain_snapshot,
-        ohlcv_snapshot=ohlcv_snapshot,
+        chain_snapshot=run.chain_snapshot_id,
+        ohlcv_snapshot=run.ohlcv_snapshot_id,
         code_sha=code_sha,
-        surface=reading,
+        surface=run.reading,
     )
 
 
