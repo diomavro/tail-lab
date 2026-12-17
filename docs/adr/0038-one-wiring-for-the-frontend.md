@@ -169,29 +169,50 @@ The wiring around them was never shared, so each panel re-does it:
      prefetch (`prefetchCombo`, `PutLab.tsx:252`, `:257`). Like the prefetch
      today (`if (!BACKTEST_CACHE.has(key))`, `PutLab.tsx:251`), `warm` skips
      a key already cached and sends nothing.
-   - **The read state machine lives in the same module, as a plain store.**
-     Debounce, latest-wins, settling, abort and the stale mark (below) are a
-     store per resource and key, driven by an injected clock and `fetch`, with
-     no React. Vitest tests it in node: B1's "no settled request leaves it
+   - **The read state machine lives in the same module, with no React.** A
+     resource holds a shared cache and an in-flight table, keyed by its key.
+     Each consumer reads through its own **read handle**, created lazily by
+     the adapter and free of side effects until subscribed. The handle owns
+     what is per-consumer: debounce, latest-wins, settling, and the
+     consumer's last `ready` value, which is what lets it mark that value
+     `stale` while a new key is pending (a store per key could not: it has no
+     memory of the previous key). Clock and `fetch` are injected, so Vitest
+     tests handles and resources in node. B1's "no settled request leaves it
      `loading`" and "a state carries the key it was made for" are pinned on
-     the store.
+     the handle.
+     - **Aborts are reference-counted** per in-flight key. A request is
+       aborted only when its last subscriber leaves or moves on, since one
+       key can have several readers: `SIGNAL_STRIP_CACHE` has two
+       (`PutLab.tsx:449-450`).
+     - **A fetch starts only from `subscribe`,** and always through the
+       injected clock, even with no debounce. A StrictMode
+       subscribe-unsubscribe-subscribe then sends one request, not two.
+     - **Snapshots are cached:** a handle returns the same object until its
+       state changes, as `useSyncExternalStore` requires.
    - **`shared/useResource.ts`.** `useResource(resource, params | null,
      { debounceMs })`, where `null` disables the read as the shell's `null`
-     keys do today. It is a thin adapter: it subscribes to the store through
-     `useSyncExternalStore` and holds no logic of its own. `useAction` is the
-     same over an action store. Node cannot run effects, so the adapters are
-     covered by e2e, not Vitest: from batch 1 by `e2e/book.spec.ts` and
-     `e2e/book-plan.spec.ts`, which drive the Book's reads; from batch 11 also
-     by `e2e/health.spec.ts:105-114` (the debounce sequence) and
-     `e2e/ranking.spec.ts:1320` (retry when a key returns).
+     keys do today. It is a thin adapter: it keeps one read handle per
+     component (lazily, in a ref), passes the handle's `subscribe` and
+     `getSnapshot` to `useSyncExternalStore`, and holds no logic of its own.
+     `useAction` is the same over an action handle, which never aborts on
+     unsubscribe (below). Node cannot run effects, so the adapters are covered
+     by e2e, not Vitest:
+     - batch 1: `e2e/book-plan.spec.ts:338` (typing is debounced into one
+       request), with `e2e/book.spec.ts` for the Book's other reads;
+     - batch 5: `e2e/rail.spec.ts:378-396` (no stale read is shown under the
+       new name);
+     - batch 11: `e2e/health.spec.ts:105-114` (a `null` key sends no read)
+       and `e2e/ranking.spec.ts:1320` (retry when a key returns).
      - It returns `loading`, `ready`, `absent` or `error`. The latest request
        wins, and every state carries the key it belongs to, so a consumer
        never re-checks a name by hand.
      - **During a key change it does what `useCachedResource` does today**
        (`PutLab.tsx:201-202`): the previous key's data stays `ready`, marked
        `stale: true` and still carrying its own key, for the debounce; then the
-       state is `loading` until the new request settles. `health.spec.ts:111-114`
-       describes exactly that sequence. A no-flash variant (stale data until the
+       state is `loading` until the new request settles. The comment at
+       `health.spec.ts:111-114` describes that sequence, and
+       `rail.spec.ts:378-396` pins that the old value is never shown as the
+       new key's. A no-flash variant (stale data until the
        new data lands) would be a visible change, and is not part of this ADR.
      - **No settled request leaves it `loading`:** B1's failure mode is a
        state the store cannot reach, and a Vitest case on the store pins it.
@@ -247,7 +268,8 @@ The wiring around them was never shared, so each panel re-does it:
    - **The import graph,** enforced by `src/architecture.test.ts` under
      Vitest. It reads the source with node's `fs`, so it needs no DOM:
      1. A call to the global `fetch` (the pattern `(?<![\w.])fetch\(`)
-        appears only in `api/http.ts`. The lookbehind lets a property or
+        appears only in `api/http.ts`. It scans `src/**` except `*.test.ts`,
+        whose fakes may name `fetch`. The lookbehind lets a property or
         parameter named `fetch`, such as `defineResource({ fetch })` or
         `x.fetch(…)`, through. A method written in shorthand (`fetch(signal)
         { … }`) would still match, so resources write `fetch: (signal) => …`.
@@ -618,7 +640,7 @@ The last three wait for open PRs:
    (`:131-139`), so its path follows.
 10. **`screen/`,** after #212: `RankingStrip`, `BestReturnTable`, `rankOrder`
     and `rankShade`.
-11. **`tape/`,** after #212: the rest of the Workspace's panels (including
+11. **`tape/`,** after batches 4, 5, 6, 9 and 10 (and so #212 and #214): the rest of the Workspace's panels (including
     `MemoryTeaser`), `StrikeBuild`'s `PREVIEWS` onto a resource, and
     `NameSignals` and `NameCoverage` off `useRead`. `useRead.ts` is deleted,
     and the `NameCoverage`/`MarksChart` crossing is resolved (Decision 3).
@@ -630,8 +652,7 @@ The last three wait for open PRs:
     after `PREFETCH_DELAY_MS`, a click onto a prefetched combo sends no
     `/api/putlab/backtest` request, and is mutation-checked (with the
     prefetch disabled it must go red). Today only the negative case is pinned
-    (`e2e/strike-rule.spec.ts:143`, no prefetch in delta mode). Batch 11 waits
-    for the batches listed below.
+    (`e2e/strike-rule.spec.ts:143`, no prefetch in delta mode).
     `test_frontend_explained_headers.py` names `Ledger.tsx`.
 
 And then:
@@ -645,13 +666,17 @@ And then:
     `ARCHITECTURE.md`.
 
 **The wait graph.** "After" means landed (a PR: landed or closed).
-- 1 after 0; 2 after 1.
+- 1 after 0.
+- 2 after 1, and after #212 or #214 if its e2e rescoping reaches
+  `ranking.spec.ts`, `strike-rule.spec.ts` (#212) or `bakeoff.spec.ts`
+  (#214).
 - 3 after 2, #212 and #214.
 - 4 to 8 after 2, in any order, before or after 3.
 - 9 after 2 and #214. 10 after 2 and #212.
 - 11 after 4 (the `MarksChart` crossing), 5 (the Surface and Smile reads off
-  `useCachedResource`), 9 (`ResourceState`'s importers in `bake-off/`) and 10
-  (the Workspace composes `screen/`), and so after #212 and #214.
+  `useCachedResource`), 6 and 9 (`ResourceState`'s importers in `regime/`,
+  `RegimeView.tsx:8`, and `bake-off/`) and 10 (the Workspace composes
+  `screen/`), and so after #212 and #214.
 - 12 after all the others.
 
 **While these batches land, no new read, cache or status union is added the
