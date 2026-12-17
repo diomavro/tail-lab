@@ -130,8 +130,10 @@ The wiring around them was never shared, so each panel re-does it:
 - **B4: a formatter breaks the page's minus-sign rule.** `format.ts:10-11` and
   `:29-31` require a true minus (U+2212). `SmileSection.tsx:22` formats with
   bare `toFixed`, so `atm_skew` (`:95`, `:238`) and `butterfly_min_g` (`:56`,
-  negative exactly when the butterfly check fails) print an ASCII hyphen.
-  `e2e/smile.spec.ts:41` pins the hyphen: `'butterfly FAILS (min g -0.0329)'`.
+  negative exactly when the butterfly check fails) print an ASCII hyphen, as
+  does `risk_reversal_25` (`:239`, its own `toFixed`). `e2e/smile.spec.ts:41`
+  and `:43` pin the hyphens: `'butterfly FAILS (min g -0.0329)'` and
+  `'-4.1 pts'`.
 
 ## Decision
 
@@ -159,8 +161,10 @@ The wiring around them was never shared, so each panel re-does it:
    - **`shared/resource.ts`, with no React.** `defineResource({ key, fetch,
      cap })` owns its cache: a real LRU (a hit moves the entry to the back),
      bounded by `cap`. It keeps successful responses only: an error or an
-     absent result is never cached. It runs in node, so Vitest tests it with a
-     fake `fetch`.
+     absent result is never cached. It also has `warm(params, signal)`,
+     which fetches and caches a key without a component, for the shell's
+     prefetch (`prefetchCombo`, `PutLab.tsx:252`, `:257`). It runs in node,
+     so Vitest tests it with a fake `fetch`.
    - **`shared/useResource.ts`.** `useResource(resource, params | null,
      { debounceMs })`, where `null` disables the read as the shell's `null`
      keys do today.
@@ -324,9 +328,11 @@ The wiring around them was never shared, so each panel re-does it:
 - **One stylesheet, one control surface, lazy chunks, the hermetic e2e
   suite.** `putlab.css`, `ParamRail` (ADR 0017, 0028) and the
   `ChunkBoundary` stay as they are.
-- **The prefetch** (`PutLab.tsx:469-496`) moves with the shell, unchanged. At
-  the default controls it warms 6 combos, each a backtest and a verdict read.
-  Changing it needs a measurement first.
+- **What the prefetch warms** (`PutLab.tsx:469-496`) is unchanged: at the
+  default controls, 6 combos, each a backtest and a verdict read. It moves
+  with the shell's reads into a `.ts` module (batch 2), onto
+  `defineResource`'s `warm`. Changing what it warms needs a measurement
+  first.
 - **Not now: a drift check of the types against the server's OpenAPI.**
   STANDARDS §d names it as a future addition, but two things it needs are
   unspecified: how a TypeScript interface maps to its schema name, and what
@@ -349,8 +355,15 @@ The wiring around them was never shared, so each panel re-does it:
   server's UTC date moves on, or once a new bronze partition lands (the
   weekday chain sweep is scheduled for 21:30 UTC, with a 05:00 UTC catch-up,
   `daily-chain-snapshot.yml:26`, `:40`). A page left open across either still
-  shows its earlier reads until reload. That is today's behaviour, and this
-  ADR does not change it.
+  shows its earlier cached reads until reload, as the shell's cached reads do
+  today.
+- **Some reads go from per-visit to per-session.** Today the Book's hedge
+  overlay (`OverlayView.tsx:62`) and `MarksChart` (`MarksChart.tsx:135`) refetch every time
+  their tab mounts. Once on `useResource` (batches 1 and 4), and with
+  `<Activity>` keeping the tab (batch 2), a return to the tab is a cache hit,
+  so a page left open across the sweep shows the earlier answer there too,
+  until reload. Nothing is mislabelled: the date shown still comes from the
+  response that carries it.
 - **A key holds exactly its read's real dependencies.** This is
   `ARCHITECTURE.md`'s existing rule. Moving a read onto `useResource` keeps
   its key's fields verbatim.
@@ -437,7 +450,8 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
      - the type imports in `e2e/book.spec.ts`, `e2e/book-plan.spec.ts`,
        `e2e/hold.spec.ts` and `e2e/fixtures/{hedge-overlay,book-plan,model-plan}.ts`.
    - Guarded: `.github/workflows/ci.yml`, and `ARCHITECTURE.md`'s frontend
-     section.
+     section. Dependabot #229 and #232 also edit `ci.yml` (action bumps); the
+     batch rebases over whichever has landed.
 2. **The shell, `<Activity>` and B1.**
    - `PutLab.tsx` becomes `shell/`: layout measurement, sheet, a pure dateline
      function with Vitest cases, the market-wide reads and the tab host.
@@ -449,7 +463,13 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
      shows an error on the Regime tab, and an empty history says so, instead
      of "Loading" (B1). The universe keeps the rail's built-in fallback.
    - `<Activity>` lands (Decision 4), fixing B3. `TabId` moves to `shell/`.
-   - `useCachedResource` and the ten cached reads move into `shell/` verbatim.
+   - `useCachedResource` and the ten cached reads move into `shell/`. **This
+     part is not verbatim.** `PutLab.tsx:4-17` imports thirteen fetchers and
+     `ApiError` and calls them at `:392-463` and in `prefetchCombo`
+     (`:252`, `:257`), which rule 5 forbids in a `.tsx`. So the fetcher calls,
+     the caches and the prefetch move into a `shell/*.ts` module, and the
+     shell's `.tsx` reads through it. The keys and the read logic stay as they
+     are.
      `ResourceState` moves to `shared/` (Decision 2). The Surface and Smile
      reads move onto `useResource` in batch 5; all the others, the two shared
      ones included, in batch 11.
@@ -483,7 +503,12 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
      - **The rule: a locator for tab content goes through the open tab's
        panel,** a shared e2e helper over `page.getByRole('tabpanel')`, never
        through `page` directly. Chrome outside the panels (masthead,
-       dateline, tab list, rail, footer) is still found on `page`.
+       dateline, tab list, rail, footer) and **portaled popovers** are still
+       found on `page`: `ConceptInfo.tsx:178-205` portals its tooltip and
+       dialog to `document.body`, which `e2e/explained.spec.ts:40`, `:63`,
+       `:71`, `:77` and `:92` query.
+     - **It is not retroactive.** The batch rescopes an assertion where it
+       breaks; new assertions follow the rule.
      - **Known breaks:** `data-testid="accounting"` is on the Workspace's
        `StandaloneNote` (`StandaloneNote.tsx:6`, rendered at
        `WorkspaceView.tsx:86`), the Portfolio's and the Bake-off's, and on the
@@ -491,6 +516,10 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
        So `e2e/accounting.spec.ts:15-16` (`toHaveCount(1)` after clicking
        Portfolio or Bake-off), `:28-32` and `e2e/book.spec.ts:84` match the
        hidden Workspace's note too. Each is scoped through the panel.
+       `.pl-main` is today the single `role="tabpanel"`
+       (`PutLab.tsx:635`); with one panel per tab, the bounding boxes read at
+       `e2e/health.spec.ts:61` and `e2e/rail.spec.ts:67` match several, and
+       take the open panel instead.
      - The batch runs the whole suite and lists every other assertion the
        rule rescopes. **If one is in `bakeoff.spec.ts`, `ranking.spec.ts` or
        `strike-rule.spec.ts` (#212's and #214's files), the batch waits for
@@ -524,7 +553,9 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
    - `docs/STANDARDS.md` §c (`:122-123`) and §d (`:140-141`) name `api/` in
      place of `frontend/src/types.ts`, and say the models are mirrored from
      wherever the backend defines them, not only from `contracts/`. §d's
-     drift check stays a future addition.
+     drift check stays a future addition. `docs/STANDARDS.md:14`, which names
+     `frontend/src/api/client.ts` as the typed API client, names `api/`
+     instead.
    - Guarded: `docs/STANDARDS.md`, `ARCHITECTURE.md`.
 
 **Batches 4 to 11 are one PR per surface.** Each moves its files to its
@@ -543,7 +574,9 @@ batch 3:
    reads onto `useResource`. `test_frontend_explained_headers.py` names
    `views/SurfaceView.tsx`. **B4:** `SmileSection`'s `num` prints a true
    minus through `fmtFixed` (keeping its `—` for null), with a Vitest case;
-   `e2e/smile.spec.ts:41` changes to `−0.0329`.
+   `e2e/smile.spec.ts:41` changes to `−0.0329`. `SmileSection.tsx:239`
+   formats `risk_reversal_25` with bare `toFixed` too, so it gets the same
+   minus and `e2e/smile.spec.ts:43` changes to `−4.1 pts`.
 6. **`regime/`:** `RegimeView`.
 7. **`pitch/`, with `glossary/`:** neither tab makes a read, so the Glossary
    rides along rather than costing a PR of its own.
@@ -568,13 +601,17 @@ The last three wait for open PRs:
     `WorkspaceView` becomes the shell's composition of `screen/` and `tape/`.
     Every remaining shell read, `ACCURACY_CACHE` and `SIGNAL_STRIP_CACHE`
     included, moves onto `useResource`, and `useCachedResource` and
-    `ResourceState` are deleted (Decision 2).
+    `ResourceState` are deleted (Decision 2). Deleting `ResourceState` edits
+    its importers in `regime/` and `bake-off/`, so batch 11 also waits for
+    batch 9 (and with it #214).
     `test_frontend_explained_headers.py` names `Ledger.tsx`.
 
 And then:
 
 12. **Last:** the local formatters fold into `shared/format.ts` where their
-    output is identical (Decision 3). `components/` is gone, so
+    output is identical (Decision 3). The two groups named there are a
+    snapshot at `bb42273`; this batch re-diffs every formatter before folding.
+    `components/` is gone, so
     `architecture.test.ts` drops its migration clause. `ARCHITECTURE.md`'s
     frontend section is rewritten to the end state. Guarded:
     `ARCHITECTURE.md`.
