@@ -290,8 +290,8 @@ opened so far, the sheet and the layout measurement, and hosts the tabs;
 and `putlab.css` sit beside it. Its reads are in `shell/reads.ts`, because a
 `.tsx` may import only types from `api/`: the market-wide reads (universe,
 regimes, VIX stretch), the cached reads behind the Workspace and Regime tabs
-and the Bake-off's headline, and the Surface tab's two reads, which the
-dateline prints too (resources defined in `surface/resources.ts`). The dateline is a pure function,
+and the Bake-off's headline, and the Surface tab's two reads (resources defined in `surface/resources.ts`),
+the session one of which the dateline prints too. The dateline is a pure function,
 `shell/dateline.ts`, with Vitest cases. The footer's feedback form is
 `shell/FeedbackPanel.tsx`, its send an action on `useAction`
 (`shell/feedback.ts`). Each of the nine tabs has a view: in its surface's
