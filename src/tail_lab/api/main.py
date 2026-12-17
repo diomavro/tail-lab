@@ -5,20 +5,19 @@ The one dashboard tile (frontend/) fetches ``GET /api/vix/stretch``.
 
 from __future__ import annotations
 
-import datetime as dt
 import logging
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from tail_lab.api.coverage_routes import router as coverage_router
-from tail_lab.api.deps import get_lake_store
+from tail_lab.api.deps import AsOfDep, LakeStoreDep, get_lake_store
 from tail_lab.api.deribit_routes import router as deribit_router
 from tail_lab.api.feedback_routes import router as feedback_router
 from tail_lab.api.ingest_routes import router as ingest_router
@@ -29,7 +28,6 @@ from tail_lab.api.putlab_routes import warm_leaderboard_daily
 from tail_lab.api.schemas import HealthResponse, VixStretchResponse
 from tail_lab.api.vol_surface_routes import router as vol_surface_router
 from tail_lab.config import get_settings
-from tail_lab.lake.store import LakeStore
 from tail_lab.observability import configure_logging, log_event
 from tail_lab.research.vix_stretch import compute_vix_stretch
 
@@ -122,13 +120,7 @@ def health() -> HealthResponse:
 
 
 @app.get("/api/vix/stretch")
-def vix_stretch(
-    as_of: dt.date | None = Query(default=None, description="Simulation date; defaults to today."),
-    store: LakeStore = Depends(get_lake_store),
-) -> VixStretchResponse:
-    # UTC, not local: the as-of clock must agree with the ingest clock
-    # (ingestion stamps snapshots in UTC) or point-in-time reads mismatch.
-    resolved_as_of = as_of or dt.datetime.now(dt.UTC).date()
+def vix_stretch(resolved_as_of: AsOfDep, store: LakeStoreDep) -> VixStretchResponse:
     try:
         result = compute_vix_stretch(store, as_of=resolved_as_of)
     except LookupError as exc:

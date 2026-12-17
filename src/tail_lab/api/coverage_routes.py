@@ -21,10 +21,10 @@ import time
 from typing import Annotated
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel
 
-from tail_lab.api.putlab_routes import get_lake_store as _putlab_lake_store
+from tail_lab.api.deps import TICKER_PATTERN, AsOfDep, LakeStoreDep
 from tail_lab.lake.store import LakeStore
 from tail_lab.observability import log_event
 from tail_lab.research.backtest.put_roll import load_ohlcv_series
@@ -60,14 +60,6 @@ class SymbolCoverage(BaseModel):
     #: Whether the lake collects put quotes for this name (see the Marks
     #: route for their depth); membership only, no quote table is read.
     quotes_collected: bool
-
-
-def get_lake_store() -> LakeStore:
-    # Overridden in tests via dependency_overrides (which bypasses this call).
-    # The SAME cached store the Put Lab routes use: a fresh store per request
-    # had no frame cache, so every name view paid three cold lake reads
-    # (measured 3.9-5.1 s per request against Tigris, 2026-11-01).
-    return _putlab_lake_store()
 
 
 def _full_reference_years(reference: pd.DatetimeIndex) -> set[int]:
@@ -116,16 +108,15 @@ def _ohlcv_sessions(store: LakeStore, symbol: str, as_of: dt.date) -> pd.Datetim
 
 @router.get("/api/putlab/coverage/{symbol}")
 def putlab_coverage(
-    symbol: Annotated[str, Path(pattern=r"^[A-Za-z][A-Za-z0-9.\-]{0,9}$")],
-    as_of: dt.date | None = None,
-    store: LakeStore = Depends(get_lake_store),
+    symbol: Annotated[str, Path(pattern=TICKER_PATTERN)],
+    resolved: AsOfDep,
+    store: LakeStoreDep,
 ) -> SymbolCoverage:
     """Sessions present vs expected per calendar year for ``symbol``'s OHLCV
     and Tiingo end-of-day rows, plus the shared VIX row. 404 when the lake
     holds neither dataset for the name (or has no SPY calendar to compare to)."""
     started = time.monotonic()
     name = symbol.lower()
-    resolved = as_of or dt.datetime.now(dt.UTC).date()
     reference = _ohlcv_sessions(store, REFERENCE_SYMBOL, resolved)
     if reference is None:
         raise HTTPException(status_code=404, detail="no SPY calendar known as of that date")

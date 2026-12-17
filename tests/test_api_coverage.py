@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from tail_lab.api import coverage_routes
+from tail_lab.api import deps
 from tail_lab.api.main import app
 from tail_lab.lake.store import DeltaLakeStore
 from tail_lab.research import dividends
@@ -77,11 +77,11 @@ def store(tmp_path: Path) -> Iterator[RecordingStore]:
     _seed_vix(s, DAY, n=SPY_N)
     # `n` is the longest history: aapl's rows are a suffix of spy's calendar.
     seed_tiingo_eod(s, ["spy", "aapl", "dia"], DAY, n=SPY_N)
-    app.dependency_overrides[coverage_routes.get_lake_store] = lambda: s
+    app.dependency_overrides[deps.get_lake_store] = lambda: s
     try:
         yield s
     finally:
-        app.dependency_overrides.pop(coverage_routes.get_lake_store, None)
+        app.dependency_overrides.pop(deps.get_lake_store, None)
         dividends._memo.clear()
 
 
@@ -174,11 +174,11 @@ def test_a_name_with_only_one_dataset_has_an_empty_grid_for_the_other(
 def test_no_spy_calendar_is_404(tmp_path: Path) -> None:
     s = DeltaLakeStore(tmp_path)
     _seed_ohlcv(s, "aapl", DAY, n=SHORT_N)
-    app.dependency_overrides[coverage_routes.get_lake_store] = lambda: s
+    app.dependency_overrides[deps.get_lake_store] = lambda: s
     try:
         resp = TestClient(app).get("/api/putlab/coverage/aapl", params={"as_of": DAY.isoformat()})
     finally:
-        app.dependency_overrides.pop(coverage_routes.get_lake_store, None)
+        app.dependency_overrides.pop(deps.get_lake_store, None)
     assert resp.status_code == 404
 
 
@@ -226,7 +226,7 @@ def test_history_before_spys_ohlcv_is_shown_not_cut(tmp_path: Path) -> None:
     s = DeltaLakeStore(tmp_path)
     _seed_ohlcv(s, "spy", DAY, n=SPY_N)
     _seed_ohlcv(s, "aapl", DAY, n=SPY_N + 600)  # starts ~2.3 years before SPY
-    app.dependency_overrides[coverage_routes.get_lake_store] = lambda: s
+    app.dependency_overrides[deps.get_lake_store] = lambda: s
     try:
         body = (
             TestClient(app)
@@ -234,7 +234,7 @@ def test_history_before_spys_ohlcv_is_shown_not_cut(tmp_path: Path) -> None:
             .json()
         )
     finally:
-        app.dependency_overrides.pop(coverage_routes.get_lake_store, None)
+        app.dependency_overrides.pop(deps.get_lake_store, None)
     grid = _grid(body["ohlcv"])
     spy_first = min(_expected(SPY_N))
     early = [y for y in grid if y < spy_first]
