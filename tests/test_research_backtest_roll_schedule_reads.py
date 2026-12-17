@@ -327,6 +327,7 @@ def test_no_dividend_snapshot_quotes_at_q_zero_and_cites_none(tmp_path: Path) ->
     )
     assert got.schedule == zero_q
     assert got.log_fields(code_sha="x")["premium_dividend_snapshot"] is None
+    assert got.log_fields(code_sha="x")["snapshots"] == ";".join(got.price_snapshot_ids)
 
 
 def test_a_leg_too_short_for_a_vol_is_read_and_cited_but_not_priced(tmp_path: Path) -> None:
@@ -356,6 +357,9 @@ def test_only_the_top_k_legs_are_read(tmp_path: Path) -> None:
     # No leg at all: nothing read, nothing cited.
     empty = compute_roll_schedule(store, [_ranked("dia", None)], as_of=DAY, top_k=3, **SCREEN)
     assert (empty.schedule.legs, empty.snapshot_ids) == ([], ())
+    # ...and the log line says so by leaving both fields out.
+    fields = empty.log_fields(code_sha="x")
+    assert (fields["premium_dividend_snapshot"], fields["snapshots"]) == (None, None)
 
 
 # --- ADR 0037's future-partition rule -----------------------------------------
@@ -533,6 +537,7 @@ def test_the_log_fields_are_the_routes_line(tmp_path: Path) -> None:
         ("code_sha", "abc1234"),
         ("schedule_id", schedule.schedule_id),
         ("n_legs", 4),
+        ("snapshots", ";".join(got.quoted.snapshot_ids)),
     ]
     assert list(got.log_fields().items()) == [
         ("as_of", DAY),
@@ -540,6 +545,7 @@ def test_the_log_fields_are_the_routes_line(tmp_path: Path) -> None:
         ("legs", 4),
         ("quoted", 1),
         ("quote_session", DAY),
+        ("chain_snapshot", store.bronze_snapshot_id(CHAIN, DAY)),
     ]
 
 

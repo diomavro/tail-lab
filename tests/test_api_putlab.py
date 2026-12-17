@@ -1335,7 +1335,8 @@ def test_both_schedule_routes_mark_and_log_from_the_research_call(
     schedule_line = (
         f"event=putlab.roll_schedule ranking_dividend_snapshot={tiingo} "
         f"premium_dividend_snapshot={tiingo} as_of={today} moneyness_pct=5 tenor_weeks=4 "
-        f"years=1 notional=1000 code_sha=abc1234 schedule_id={plain['schedule_id']} n_legs=1"
+        f"years=1 notional=1000 code_sha=abc1234 schedule_id={plain['schedule_id']} n_legs=1 "
+        f"snapshots={store.bronze_snapshot_id(dataset_id('spy'), today)};{tiingo}"
     )
     lines = [
         r.getMessage()
@@ -1347,7 +1348,8 @@ def test_both_schedule_routes_mark_and_log_from_the_research_call(
         schedule_line,
         schedule_line,
         f"event=api.putlab.roll_schedule_marked as_of={today} "
-        f"schedule_id={plain['schedule_id']} legs=1 quoted=1 quote_session={today}",
+        f"schedule_id={plain['schedule_id']} legs=1 quoted=1 quote_session={today} "
+        f"chain_snapshot={store.bronze_snapshot_id(DATASET, today)}",
     ]
 
 

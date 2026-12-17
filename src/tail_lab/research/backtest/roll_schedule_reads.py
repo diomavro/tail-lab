@@ -50,11 +50,14 @@ class QuotedSchedule:
     """A roll schedule, the request it answers, and the snapshots its legs
     were quoted from.
 
-    ``price_snapshot_ids`` are the legs' OHLCV and panel ids in leg order,
-    ``dividend_snapshot_ids`` the ``tiingo_eod`` ids the legs' q came from;
-    each id appears once. Both are empty when there are no legs. A leg whose
-    price read finds no OHLCV snapshot reads no dividend either, and cites
-    nothing."""
+    ``price_snapshot_ids`` are the OHLCV and panel ids of every row read, in
+    read order, and ``dividend_snapshot_ids`` the ``tiingo_eod`` ids their q
+    came from; each id appears once. The rows read are the ``top_k`` by
+    ``best_annualized`` (:func:`compute_roll_schedule`), which are the legs
+    unless a row has no best strike or tenor: such a row is read and cited
+    but never becomes a leg (``rank_universe`` sets the three together, so
+    it does not arise from the screen). A row whose price read finds no
+    OHLCV snapshot reads no dividend either, and cites nothing."""
 
     schedule: RollSchedule
     notional: float
@@ -74,7 +77,8 @@ class QuotedSchedule:
         ``premium_dividend_snapshot`` is the dividend basis the premiums were
         quoted on: the one id the legs read, ``None`` when no leg read one,
         and every id ``;``-joined if an ingest landed between two legs'
-        reads."""
+        reads. ``snapshots`` is every id read (:attr:`snapshot_ids`,
+        ``;``-joined; ``docs/STANDARDS.md`` §f), absent when none was."""
         return {
             "premium_dividend_snapshot": ";".join(self.dividend_snapshot_ids) or None,
             "as_of": self.schedule.as_of,
@@ -85,6 +89,7 @@ class QuotedSchedule:
             "code_sha": code_sha,
             "schedule_id": self.schedule.schedule_id,
             "n_legs": len(self.schedule.legs),
+            "snapshots": ";".join(self.snapshot_ids) or None,
         }
 
 
@@ -105,13 +110,16 @@ class MarkedScheduleRun:
         return (*self.quoted.snapshot_ids, *chain)
 
     def log_fields(self) -> dict[str, object]:
-        """The ``api.putlab.roll_schedule_marked`` line's fields."""
+        """The ``api.putlab.roll_schedule_marked`` line's fields, ending with
+        the chain snapshot read (absent when none was known); the quoted
+        schedule's own snapshots are on its ``putlab.roll_schedule`` line."""
         return {
             "as_of": self.marked.as_of,
             "schedule_id": self.marked.schedule_id,
             "legs": len(self.marked.legs),
             "quoted": self.marked.quoted_legs,
             "quote_session": self.marked.quote_session,
+            "chain_snapshot": self.chain_snapshot_id,
         }
 
 
