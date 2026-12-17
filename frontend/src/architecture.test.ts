@@ -259,6 +259,8 @@ describe('rule 3: a surface imports api/, shared/, content/; only shell/ imports
     // ADR 0037 puts `portfolio` in the `book` router, so the two surfaces share an api/ module and nothing else.
     expect(violations({ 'portfolio/actions.ts': "import { fetchPortfolio } from '../api/book'" })).toEqual([])
     expect(violations({ 'portfolio/actions.ts': "import { x } from '../book/resources'" })).toHaveLength(1)
+    // ...and, as a surface, it may not import shell/ either.
+    expect(violations({ 'portfolio/Portfolio.tsx': "import { RAIL } from '../shell/rail'" })).toHaveLength(1)
   })
   test('a surface importing its own folder, api types, shared/ and content/ passes', () => {
     expect(
