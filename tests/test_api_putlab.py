@@ -2912,6 +2912,7 @@ _AS_OF_ROUTES: list[tuple[str, str, dict[str, object]]] = [
     ("GET", "/api/putlab/hedge-overlay", {}),
     ("GET", "/api/putlab/book-plan", {"horizon_years": 1, "comparator": "cash"}),
     ("GET", "/api/putlab/book-plan/model", {"horizon_years": 1}),
+    ("GET", "/api/putlab/coverage/spy", {}),
 ]
 
 

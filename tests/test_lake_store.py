@@ -414,3 +414,50 @@ def test_snapshot_id_after_a_resolving_read_opens_no_table(
     monkeypatch.undo()
     cold = DeltaLakeStore(tmp_path)
     assert cold.bronze_snapshot_id(DATASET, day) == snapshot_id
+
+
+def test_read_bronze_snapshot_as_of_is_the_read_and_its_id(tmp_path: Path) -> None:
+    """The frame :meth:`read_bronze_as_of` returns, and the id
+    :meth:`bronze_snapshot_id` gives for that same partition; absence is the
+    same ``LookupError``."""
+    store = DeltaLakeStore(tmp_path)
+    day, later = dt.date(2026, 1, 5), dt.date(2026, 1, 9)
+    store.write_bronze(DATASET, day, _frame(["2026-01-02"], [15.0]))
+    store.write_bronze(DATASET, later, _frame(["2026-01-02", "2026-01-08"], [15.0, 22.0]))
+    for as_of in (day, later):
+        read = store.read_bronze_snapshot_as_of(DATASET, as_of)
+        pd.testing.assert_frame_equal(read.frame, store.read_bronze_as_of(DATASET, as_of))
+        assert read.snapshot_id == store.bronze_snapshot_id(DATASET, as_of)
+    assert store.read_bronze_snapshot_as_of(DATASET, day).snapshot_id.startswith(
+        f"{DATASET}@{day.isoformat()}#"
+    )
+    with pytest.raises(BronzeSnapshotMissing):
+        store.read_bronze_snapshot_as_of(DATASET, day - dt.timedelta(days=1))
+    # A copy: mutating the returned frame cannot corrupt the cached partition.
+    store.read_bronze_snapshot_as_of(DATASET, day).frame.loc[0, "close"] = -1.0
+    assert store.read_bronze_as_of(DATASET, day).loc[0, "close"] == 15.0
+
+
+def test_an_ingest_during_a_read_does_not_change_the_id_it_cites(tmp_path: Path) -> None:
+    """The id comes from the resolution the read used. With a zero resolve TTL
+    and a new partition landing while the first is being read, a second lookup
+    (``bronze_snapshot_id``) names the new partition; the read's own id must
+    still name the partition whose rows it returned."""
+    day, later = dt.date(2026, 6, 30), dt.date(2026, 7, 2)
+
+    class Racing(DeltaLakeStore):
+        _RESOLVE_TTL_S = 0.0
+
+        def _read_bronze_partition(self, table_uri: str, snapshot_date: dt.date) -> pd.DataFrame:
+            frame = super()._read_bronze_partition(table_uri, snapshot_date)
+            if not self.bronze_partition_exists(DATASET, later):
+                self.write_bronze(DATASET, later, _frame(["2026-07-01"], [30.0]))
+            return frame
+
+    store = Racing(tmp_path)
+    store.write_bronze(DATASET, day, _frame(["2026-06-29"], [15.0]))
+    read = store.read_bronze_snapshot_as_of(DATASET, later)
+    assert read.frame["close"].tolist() == [15.0]  # the partition it counted
+    assert read.snapshot_id.startswith(f"{DATASET}@{day.isoformat()}#")
+    # The race is real: a second lookup now resolves to the new partition.
+    assert store.bronze_snapshot_id(DATASET, later).startswith(f"{DATASET}@{later.isoformat()}#")

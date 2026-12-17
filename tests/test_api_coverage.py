@@ -1,4 +1,5 @@
-"""API tests for the per-name data-coverage grid (``api/coverage_routes.py``).
+"""API tests for the per-name data-coverage grid (``api/coverage_routes.py``,
+over ``research/name_coverage.py``).
 
 Counts are derived here from the dates each dataset was seeded with, not read
 back from the route, so a route that miscounts (or counts the wrong dataset)
@@ -17,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from tail_lab.api import deps
 from tail_lab.api.main import app
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import BronzeSnapshot, DeltaLakeStore
 from tail_lab.research import dividends
 from tail_lab.research.quote_coverage import COVERAGE_SYMBOLS
 from tests.test_api_putlab import _seed_ohlcv, _seed_vix
@@ -48,6 +49,10 @@ class RecordingStore(DeltaLakeStore):
     ) -> pd.DataFrame:
         self.reads.append(("read_bronze_columns_as_of", dataset))
         return super().read_bronze_columns_as_of(dataset, as_of, columns)
+
+    def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> BronzeSnapshot:
+        self.reads.append(("read_bronze_snapshot_as_of", dataset))
+        return super().read_bronze_snapshot_as_of(dataset, as_of)
 
     def bronze_snapshot_id(self, dataset: str, as_of: dt.date) -> str:
         self.reads.append(("bronze_snapshot_id", dataset))
@@ -202,7 +207,8 @@ def test_it_never_reads_the_chain_or_the_optionsdx_panel(
             == 200
         )
     datasets = {dataset for _method, dataset in store.reads}
-    assert datasets  # the recorder saw the reads that did happen
+    # The recorder saw the reads that did happen, OHLCV and VIX included.
+    assert {"ohlcv_spy", "ohlcv_aapl", "vix", "tiingo_eod"} <= datasets
     assert datasets <= {"ohlcv_spy", "ohlcv_aapl", f"ohlcv_{UNCOLLECTED}", "vix", "tiingo_eod"}
     assert not any("option" in d for d in datasets)
 
@@ -252,3 +258,29 @@ def test_present_never_exceeds_expected(client: TestClient) -> None:
         for row in body["ohlcv"] + body["tiingo_eod"] + body["vix"]:
             if row["sessions_expected"] is not None:
                 assert row["sessions_present"] <= row["sessions_expected"]
+
+
+def test_every_run_is_logged_with_what_it_read(
+    client: TestClient, store: RecordingStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``docs/STANDARDS.md`` §f: the run log names the name, the date, what
+    was found and every snapshot read, ``;``-joined as the other run logs
+    write them."""
+    with caplog.at_level("INFO", logger="tail_lab.api.coverage"):
+        assert (
+            client.get("/api/putlab/coverage/aapl", params={"as_of": DAY.isoformat()}).status_code
+            == 200
+        )
+    ids = ";".join(
+        [
+            store.bronze_snapshot_id("ohlcv_spy", DAY),
+            store.bronze_snapshot_id("ohlcv_aapl", DAY),
+            store.bronze_snapshot_id("tiingo_eod", DAY),
+            store.bronze_snapshot_id("vix", DAY),
+        ]
+    )
+    [line] = [r.getMessage() for r in caplog.records if "event=putlab.coverage " in r.getMessage()]
+    assert line.startswith(
+        f"event=putlab.coverage symbol=aapl as_of={DAY.isoformat()} has_ohlcv=true "
+        f"has_tiingo=true quotes_collected=true snapshots={ids} seconds="
+    ), line

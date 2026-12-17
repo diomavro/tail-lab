@@ -278,7 +278,7 @@ them (`api/book.ts` so far); the rest are still in `api/client.ts`, which keeps
 its own `fetch` calls until ADR 0038's batch 3 moves them onto `http.ts`. The
 types are mirrored by hand from the backend's pydantic response models, which
 live where the backend defines them: `api/schemas.py` (6 of the 23 fetchers'
-models), `research/`, `contracts/`, `feedback/` and `api/coverage_routes.py`.
+models), `research/`, `contracts/` and `feedback/`.
 Nothing checks the mirror yet. There is no separate `types.ts`
 (`src/components/putlab/types.ts` holds prop/control shapes, not response
 shapes).
