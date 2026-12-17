@@ -2941,8 +2941,8 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       since (up to 45 s earlier, hidden by the cache), the memo stores the
       newer partition's frame under the older id, for `dividend_lookup` and
       every backtest that prices dividends, and for `index_history`: the
-      Book's index leg and the `tiingo_snapshot` its three routes cite
-      (ADR 0037 batch 6.5). Only a memo miss, and only an
+      Book's index leg and the `tiingo_snapshot` cited by two of its routes,
+      `hedge-overlay` and `book-plan` (ADR 0037 batch 6.5). Only a memo miss, and only an
       `as_of` on or after the new partition's date (in practice today), is
       exposed.
       **Fix:** read the frame and its id from one resolution, as
@@ -2975,6 +2975,23 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       `ranking.py`; have `_log_run` log the ids the result carries; give
       `_panel_spot` one resolution for the id and the scan. The race test
       pattern is in `tests/test_research_backtest_benchmark.py`.
+- [ ] **`portfolio` is the last batch 6 route whose ids are second lookups
+      (2026-12-17, ADR 0037 batch 6.5 review; predates it).** The route is
+      one `run_portfolio` call, but every id it cites is resolved again
+      after the reads: the route's log looks `dividend_snapshot` up with
+      `dividends.dividend_snapshot_id`; `run_portfolio` cites the VIX by
+      `bronze_snapshot_id` after `compute_regime_timeline` read it, each
+      leg's prices by `price_snapshot_ids` (the item above), and the
+      dividend snapshot by `dividend_snapshot_id`, though each leg's
+      `dividend_lookup` already returned the id it read. So under the
+      store's 45 s resolve TTL an ingest between read and lookup makes the
+      result or the log cite a partition it did not read.
+      **Fix:** a `compute_portfolio` in `research/backtest/portfolio.py`
+      whose run carries the regime timeline's VIX id, the legs' price ids
+      (`load_asof_prices_cited`) and the `dividend_lookup` ids, plus its log
+      fields; the route logs those (ADR 0037 Decision 5). Pin it with a
+      race test and byte-identical route diffs, as batch 6.5 did for the
+      Book (`tests/test_research_backtest_book_reads.py`).
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from
       `metric_screen`, and `_returns` from `ranking`. Make them public.
