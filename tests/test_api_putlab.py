@@ -1359,17 +1359,19 @@ def test_surface_and_strike_preview_never_splice_the_panel(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both routes read OHLCV alone (their docstrings): a route switched to
-    the splicing reader would call ``with_panel_prehistory`` and fail here."""
+    the splicing reader would call ``with_panel_prehistory_cited`` (which
+    every splice, ``with_panel_prehistory`` included, goes through) and fail
+    here."""
     from tail_lab.research.backtest import put_roll, quote_fills
 
     calls: list[str] = []
-    real = quote_fills.with_panel_prehistory
+    real = quote_fills.with_panel_prehistory_cited
 
     def spy(*args: object, **kwargs: object) -> object:
         calls.append("spliced")
         return real(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(quote_fills, "with_panel_prehistory", spy)
+    monkeypatch.setattr(quote_fills, "with_panel_prehistory_cited", spy)
     store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
