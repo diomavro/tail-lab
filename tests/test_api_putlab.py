@@ -1419,18 +1419,38 @@ _SCHEDULE_BODIES: dict[str, dict[str, int]] = {
 
 @pytest.mark.parametrize("function", list(_SCHEDULE_BODIES))
 def test_each_schedule_route_body_makes_exactly_its_research_call(function: str) -> None:
-    """ADR 0037 Decision 5, read off the source: every call in the body,
-    counted by name, and exactly one of them (none in the shared log line)
-    resolves through ``putlab_routes``' imports to ``tail_lab.research``.
+    """ADR 0037 Decision 5, read off the source. Every call in the body is
+    counted by its dotted name and pinned, and exactly one of them (none in
+    the shared log line) is a research call: one whose dotted name, after
+    replacing its first part by what ``putlab_routes`` binds that name to,
+    is ``tail_lab.research`` or starts with ``tail_lab.research.``. The
+    bindings are every import anywhere in the module: ``from X import y [as
+    z]`` binds ``z``/``y`` to ``X.y`` (a function or a module), ``import
+    X.Y as z`` binds ``z`` to ``X.Y``, and a plain ``import X.Y`` binds
+    ``X`` to ``X``, so its calls match on their full dotted name. Not
+    followed: calls inside the helpers a body calls (``_rank_cached``, and
+    the log helper beyond its own body), and a name rebound by assignment.
     The runtime test above sees only the two schedule calls; this one sees
     a second lookup or a stray read too."""
     tree = ast.parse(inspect.getsource(putlab_routes))
-    research = {
-        alias.asname or alias.name
-        for node in tree.body
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tail_lab.research")
-        for alias in node.names
-    }
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                bound[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    bound[alias.asname] = alias.name
+                else:
+                    root = alias.name.split(".")[0]
+                    bound[root] = root
+
+    def is_research(name: str) -> bool:
+        root, _, rest = name.partition(".")
+        full = ".".join(filter(None, [bound.get(root, root), rest]))
+        return full == "tail_lab.research" or full.startswith("tail_lab.research.")
+
     [fn] = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == function]
     calls = Counter(
         _call_name(node.func)
@@ -1440,7 +1460,7 @@ def test_each_schedule_route_body_makes_exactly_its_research_call(function: str)
     )
     assert dict(calls) == _SCHEDULE_BODIES[function]
     expected = {"_log_roll_schedule": 0}.get(function, 1)
-    assert sum(n for name, n in calls.items() if name in research) == expected
+    assert sum(n for name, n in calls.items() if is_research(name)) == expected
 
 
 def _seed_chain(store: DeltaLakeStore, ingest_date: dt.date) -> None:
