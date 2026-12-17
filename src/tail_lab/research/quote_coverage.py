@@ -42,7 +42,7 @@ from tail_lab.contracts.option_chain import MONEYNESS_MIN as CHAIN_MONEYNESS_MIN
 from tail_lab.contracts.optionsdx import DATASET as OPTIONSDX_DATASET
 from tail_lab.contracts.optionsdx import SYMBOLS as OPTIONSDX_SYMBOLS
 from tail_lab.contracts.regime import REGIME_LABELS
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.research.backtest.marks import MAX_RELATIVE_SPREAD
 from tail_lab.research.backtest.put_roll import load_asof_series
 from tail_lab.research.regimes.timeline import compute_regime_timeline
@@ -296,7 +296,7 @@ def compute_quote_coverage(store: LakeStore, *, symbol: str, as_of: dt.date) -> 
         presences.append(presence)
         all_sessions.update(sessions)
     if not sources:
-        raise LookupError(f"no put quotes for {symbol} as of {as_of.isoformat()}")
+        raise DataNotKnown(f"no put quotes for {symbol} as of {as_of.isoformat()}")
 
     try:
         regimes = compute_regime_timeline(store, as_of=as_of)

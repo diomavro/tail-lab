@@ -11,7 +11,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import BronzeSnapshotMissing, DataNotKnown, DeltaLakeStore
 
 DATASET = "vix"
 
@@ -181,13 +181,46 @@ def test_as_of_ignores_non_date_bronze_partition_values(
 
 
 def test_read_missing_dataset_raises(tmp_path: Path) -> None:
+    """Each absence is a ``DataNotKnown``, the one type the API maps to 404
+    (``docs/adr/0037`` Decision 2), never a bare ``LookupError``."""
     store = DeltaLakeStore(tmp_path)
-    with pytest.raises(LookupError):
+    with pytest.raises(DataNotKnown):
         store.read_bronze_as_of("nonexistent", dt.date(2026, 1, 1))
-    with pytest.raises(LookupError):
+    with pytest.raises(DataNotKnown, match="no silver data"):
         store.read_silver("nonexistent")
-    with pytest.raises(LookupError):
+    with pytest.raises(DataNotKnown, match="no gold data"):
         store.read_gold("nonexistent")
+
+
+class _NoFilesToHash(DeltaLakeStore):
+    """A partition the log lists but no file of which the digest can find."""
+
+    def _digest_snapshot_id(
+        self,
+        dataset: str,
+        snapshot_date: dt.date,
+        actions: pa.Table,
+    ) -> str | None:
+        return None
+
+
+def test_a_partition_with_no_files_has_no_snapshot_id(tmp_path: Path) -> None:
+    """A dataset-independent constant would look like provenance, so the id
+    is refused, as data not known."""
+    store = _NoFilesToHash(tmp_path)
+    day = dt.date(2026, 1, 5)
+    store.write_bronze(DATASET, day, _frame(["2026-01-02"], [15.0]))
+    with pytest.raises(DataNotKnown, match="no files in the 2026-01-05 partition of 'vix'"):
+        store.bronze_snapshot_id(DATASET, day)
+
+
+def test_data_not_known_is_a_lookup_error_and_the_bronze_absence_is_one() -> None:
+    """Every existing ``except LookupError`` must still catch the new type, and
+    ``BronzeSnapshotMissing`` reaches the 404 handler through it."""
+    assert issubclass(DataNotKnown, LookupError)
+    assert issubclass(BronzeSnapshotMissing, DataNotKnown)
+    # A missing column (KeyError) is a LookupError but never "not known as of".
+    assert not issubclass(KeyError, DataNotKnown)
 
 
 def test_query_via_duckdb(tmp_path: Path) -> None:

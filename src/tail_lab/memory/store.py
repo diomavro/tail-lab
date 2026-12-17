@@ -28,7 +28,7 @@ from pydantic import BaseModel
 
 from tail_lab.contracts.hypothesis import RuleSpec, Verdict, verdict_from_passing_regimes
 from tail_lab.contracts.regime import RegimeLabel
-from tail_lab.lake.blob_store import BlobStore
+from tail_lab.lake.blob_store import BlobNotFound, BlobStore
 
 #: Prefix every memory blob is written under, relative to the lake root:
 #: ``<lake_root>/ops/memory/`` locally, ``s3://<bucket>/ops/memory/`` in prod.
@@ -105,7 +105,7 @@ class HypothesisMemory:
         exact pair was never tested."""
         try:
             raw = self._blobs.read_json(self._key(rule_hash, regime))
-        except LookupError:
+        except BlobNotFound:
             return None
         return RegimeOutcome.model_validate(raw)
 

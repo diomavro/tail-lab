@@ -39,7 +39,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from tail_lab.contracts.ohlcv import dataset_id
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.research.backtest.brokerage import COMMISSION_PER_CONTRACT, roll_cost
 from tail_lab.research.backtest.growth import time_average_growth
 from tail_lab.research.backtest.sizing import SizingMode, WealthFraction
@@ -915,7 +915,7 @@ def run_put_roll(
 
     cycles = acc.cycles
     if not cycles or acc.first_traded_idx is None:
-        raise LookupError(
+        raise DataNotKnown(
             f"not enough price history as of {as_of.isoformat()} to complete "
             f"one {tenor_weeks:g}-week roll for {asset}"
         )
@@ -1252,10 +1252,10 @@ def load_ohlcv_prices(store: LakeStore, asset: str, as_of: dt.date) -> pd.Series
     known on or before ``as_of``; ``LookupError`` if there is none, or it is empty."""
     try:
         bronze = store.read_bronze_as_of(dataset_id(asset), as_of)
-    except LookupError as exc:
-        raise LookupError(f"no OHLCV for {asset} known as of {as_of.isoformat()}") from exc
+    except DataNotKnown as exc:
+        raise DataNotKnown(f"no OHLCV for {asset} known as of {as_of.isoformat()}") from exc
     if bronze.empty:
-        raise LookupError(f"no OHLCV for {asset} known as of {as_of.isoformat()}")
+        raise DataNotKnown(f"no OHLCV for {asset} known as of {as_of.isoformat()}")
     return _close_series(bronze)
 
 

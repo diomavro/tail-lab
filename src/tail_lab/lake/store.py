@@ -74,11 +74,25 @@ LAKE_WRITE_ERRORS: tuple[type[Exception], ...] = (DeltaError, pa.ArrowException,
 LAKE_READ_ERRORS: tuple[type[Exception], ...] = LAKE_WRITE_ERRORS
 
 
-class BronzeSnapshotMissing(LookupError):
+class DataNotKnown(LookupError):
+    """The lake does not know this as of the date asked: no snapshot, no rows,
+    or too little history to answer (``docs/adr/0037`` Decision 2). The API
+    answers it with a 404. A ``LookupError`` so every existing
+    ``except LookupError`` still catches it; a ``KeyError`` (a missing column,
+    or a bug) is a ``LookupError`` too, and is never one of these.
+
+    Subclassed by the absences that have their own name
+    (:class:`BronzeSnapshotMissing`, ``OverlayDataMissing``,
+    ``NoCreditHistory``). A missing record with no as-of date is not one of
+    these: that is ``lake.blob_store.BlobNotFound``."""
+
+
+class BronzeSnapshotMissing(DataNotKnown):
     """No bronze partition is eligible: the dataset has none, none on or before
-    ``as_of``, or (history read) every eligible one is ignored. A ``LookupError``
-    so every existing ``except LookupError`` still catches it; callers that must
-    tell this absence from a store fault catch exactly this class."""
+    ``as_of``, or (history read) every eligible one is ignored. A
+    :class:`DataNotKnown`, so every existing ``except LookupError`` still
+    catches it; callers that must tell this absence from a store fault catch
+    exactly this class."""
 
 
 class LakeStore(ABC):
@@ -692,7 +706,7 @@ class DeltaLakeStore(LakeStore):
         if snapshot_id is None:
             # A well-formed id whose digest is a dataset-independent constant
             # would be worse than an error: it would look like provenance.
-            raise LookupError(
+            raise DataNotKnown(
                 f"no files in the {snapshot_date.isoformat()} partition of {dataset!r}"
             )
         self._snapshot_id_cache[memo_key] = snapshot_id
@@ -755,7 +769,7 @@ class DeltaLakeStore(LakeStore):
         table_uri = self._table_uri(self._derived_table_key(layer, dataset))
         table = self._open_delta_table(table_uri)
         if table is None:
-            raise LookupError(f"no {layer} data for dataset {dataset!r}")
+            raise DataNotKnown(f"no {layer} data for dataset {dataset!r}")
         return table.to_pandas()
 
     def bronze_relation_as_of(self, dataset: str, as_of: dt.date, *, history: bool = False) -> str:

@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.backtest.index_replication import (
     DEFAULT_DIVIDEND_YIELD,
     PROGRAMS,
@@ -393,7 +393,7 @@ def test_a_non_positive_volatility_is_rejected() -> None:
 
 def test_a_schedule_too_short_for_one_roll_raises() -> None:
     level = _price_path()
-    with pytest.raises(LookupError, match="at least two roll dates"):
+    with pytest.raises(DataNotKnown, match="at least two roll dates"):
         run_index_replication(
             level,
             _flat(pd.DatetimeIndex(level.index), SIGMA),
@@ -458,7 +458,7 @@ def test_compute_index_replication_is_point_in_time(tmp_path: Path) -> None:
     ingest = level.index[-1].date()
     _seed_lake(store, ingest=ingest, level=level)
 
-    with pytest.raises(LookupError):
+    with pytest.raises(DataNotKnown):
         compute_index_replication(store, index_symbol="PPUT", as_of=ingest - dt.timedelta(days=1))
 
 
@@ -489,7 +489,7 @@ def test_compute_index_replication_needs_the_underlying_in_the_snapshot(
         pd.DataFrame({"date": level.index, "close": np.full(len(level), SIGMA * 100.0)}),
     )
 
-    with pytest.raises(LookupError, match="no SPX rows"):
+    with pytest.raises(DataNotKnown, match="no SPX rows"):
         compute_index_replication(store, index_symbol="PPUT", as_of=ingest)
 
 
@@ -501,7 +501,7 @@ def test_compute_index_replication_needs_enough_overlap(tmp_path: Path) -> None:
     ingest = level.index[-1].date()
     _seed_lake(store, ingest=ingest, level=level)
 
-    with pytest.raises(LookupError, match="roll date"):
+    with pytest.raises(DataNotKnown, match="roll date"):
         compute_index_replication(store, index_symbol="PPUT", as_of=ingest)
 
 

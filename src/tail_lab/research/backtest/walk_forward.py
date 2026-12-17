@@ -75,7 +75,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from tail_lab.contracts.regime import RegimeLabel
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.research.backtest.metric_screen import (
     _ALL_METRIC_NAMES,
     _COMPOSITE,
@@ -1269,8 +1269,8 @@ def _make_calendar(
     vol_changes = load_vix_close(store, as_of=as_of).pct_change().dropna()
     try:
         spy_prices, spy_rv = load_asof_series(store, BENCHMARK, as_of)
-    except LookupError as exc:
-        raise LookupError(
+    except DataNotKnown as exc:
+        raise DataNotKnown(
             f"no {BENCHMARK.upper()} benchmark known as of {as_of.isoformat()}; "
             "the signal test cannot be run"
         ) from exc

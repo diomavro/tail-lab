@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from tail_lab.api.deps import get_feedback_store, get_settings
 from tail_lab.api.main import app
 from tail_lab.config import Settings
-from tail_lab.feedback.store import FeedbackStore
+from tail_lab.feedback.store import FeedbackRecord, FeedbackStore
 from tail_lab.lake.blob_store import BlobStore
 
 
@@ -154,6 +154,30 @@ def test_resolve_feedback_404_when_id_unknown(
         headers={"Authorization": "Bearer secret-token"},
     )
     assert resp.status_code == 404
+    assert resp.json() == {"detail": "no blob at 'ops/feedback/does-not-exist.json'"}
+
+
+class _BrokenFeedback(FeedbackStore):
+    def resolve(self, record_id: str) -> FeedbackRecord:
+        raise KeyError(record_id)
+
+
+def test_resolve_feedback_a_bug_is_a_500_not_a_404(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an unknown record id is a 404. A ``KeyError`` from a bug is a
+    ``LookupError`` too; the route must not dress it up as "not found"
+    (``docs/adr/0037`` Decision 2)."""
+    _set_token(monkeypatch, "secret-token")
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_feedback_store,
+        lambda: _BrokenFeedback(BlobStore(tmp_path)),
+    )
+    resp = TestClient(app, raise_server_exceptions=False).post(
+        "/api/feedback/abc/resolve", headers={"Authorization": "Bearer secret-token"}
+    )
+    assert resp.status_code == 500
 
 
 def test_resolve_feedback_marks_resolved_and_drops_from_open_list(

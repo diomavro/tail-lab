@@ -33,7 +33,7 @@ from tail_lab.contracts.regime import (
     classify_vix_series,
     combine_regime_labels,
 )
-from tail_lab.lake.store import BronzeSnapshotMissing, LakeStore
+from tail_lab.lake.store import BronzeSnapshotMissing, DataNotKnown, LakeStore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,10 +80,10 @@ def load_vix_close(store: LakeStore, *, as_of: dt.date) -> pd.Series:
     """
     try:
         bronze = store.read_bronze_as_of(VIX_DATASET, as_of)
-    except LookupError as exc:
-        raise LookupError(f"no VIX known as of {as_of.isoformat()}") from exc
+    except DataNotKnown as exc:
+        raise DataNotKnown(f"no VIX known as of {as_of.isoformat()}") from exc
     if bronze.empty:
-        raise LookupError(f"no VIX known as of {as_of.isoformat()}")
+        raise DataNotKnown(f"no VIX known as of {as_of.isoformat()}")
 
     ordered = bronze.sort_values("date").drop_duplicates(subset="date", keep="last")
     return pd.Series(
@@ -93,7 +93,7 @@ def load_vix_close(store: LakeStore, *, as_of: dt.date) -> pd.Series:
     )
 
 
-class NoCreditHistory(LookupError):
+class NoCreditHistory(DataNotKnown):
     """Neither ``credit`` nor ``credit_archive`` holds any HY OAS as of the
     date. The one case in which the regime falls back to VIX alone."""
 
@@ -273,7 +273,7 @@ def regime_on_or_before(timeline: pd.Series, when: dt.date) -> RegimeLabel:
     ts = pd.Timestamp(when)
     eligible = timeline.loc[timeline.index <= ts]
     if eligible.empty:
-        raise LookupError(f"{when.isoformat()} predates the regime timeline")
+        raise DataNotKnown(f"{when.isoformat()} predates the regime timeline")
     label: RegimeLabel = eligible.iloc[-1]
     return label
 

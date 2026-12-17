@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from tail_lab.feedback.store import FeedbackStore
-from tail_lab.lake.blob_store import BlobStore
+from tail_lab.lake.blob_store import BlobNotFound, BlobStore
 
 
 @pytest.fixture
@@ -54,8 +54,8 @@ def test_resolve_is_idempotent(store: FeedbackStore) -> None:
     assert second.resolved_at == first.resolved_at
 
 
-def test_resolve_unknown_id_raises_lookup_error(store: FeedbackStore) -> None:
-    with pytest.raises(LookupError):
+def test_resolve_unknown_id_raises_blob_not_found(store: FeedbackStore) -> None:
+    with pytest.raises(BlobNotFound):
         store.resolve("does-not-exist")
 
 

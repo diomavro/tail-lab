@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.vix_stretch import compute_vix_stretch
 from tail_lab.transforms.vix import STRETCH_WINDOW
 
@@ -52,7 +52,7 @@ def test_compute_vix_stretch_flat_window_is_undefined_not_missing(tmp_path: Path
     )
     store.write_bronze("vix", ingest_date, df)
 
-    with pytest.raises(LookupError, match="zero variance"):
+    with pytest.raises(DataNotKnown, match="zero variance"):
         compute_vix_stretch(store, as_of=ingest_date)
 
 
@@ -118,7 +118,7 @@ def test_compute_vix_stretch_raises_on_insufficient_history(tmp_path: Path) -> N
     ingest_date = dt.date(2026, 3, 1)
     _seed_bronze(store, ingest_date, n=STRETCH_WINDOW - 1)
 
-    with pytest.raises(LookupError):
+    with pytest.raises(DataNotKnown):
         compute_vix_stretch(store, as_of=ingest_date)
 
 

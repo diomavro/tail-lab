@@ -14,7 +14,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.quote_coverage import (
     CHAIN_DEPTH_PCT,
     COVERAGE_SYMBOLS,
@@ -100,7 +100,7 @@ def test_depth_rows_split_usable_sessions_by_the_regime_they_were_in(tmp_path: P
 
 def test_nothing_ingested_after_as_of_is_counted(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    with pytest.raises(LookupError):
+    with pytest.raises(DataNotKnown):
         compute_quote_coverage(store, symbol="spy", as_of=dt.date(2025, 12, 31))
 
     chain = pd.DataFrame([{**_quote(D1, 80.0, 30, 1.0, 1.1), "underlying": "SPY"}])
@@ -126,7 +126,7 @@ def test_rejects_names_without_a_meaningful_depth_axis(tmp_path: Path) -> None:
 
 
 def test_a_lake_without_quotes_for_the_name_is_an_absence(tmp_path: Path) -> None:
-    with pytest.raises(LookupError):
+    with pytest.raises(DataNotKnown):
         compute_quote_coverage(_store(tmp_path), symbol="qqq", as_of=dt.date(2026, 1, 2))
 
 
@@ -192,7 +192,7 @@ def test_tenor_bands_close_on_their_last_day(tmp_path: Path, dte: int, band: int
 @pytest.mark.parametrize("dte", [0, 121])
 def test_outside_the_tenor_window_is_not_a_session(tmp_path: Path, dte: int) -> None:
     store = _edge_store(tmp_path, [_quote(D1, 90.0, dte, 1.0, 1.1)])
-    with pytest.raises(LookupError):
+    with pytest.raises(DataNotKnown):
         compute_quote_coverage(store, symbol="spy", as_of=dt.date(2026, 1, 2))
 
 

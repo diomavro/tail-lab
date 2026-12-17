@@ -22,7 +22,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from tail_lab.contracts.ohlcv import dataset_id
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.backtest import walk_forward as wf
 from tail_lab.research.backtest.put_roll import (
     DEFAULT_RATE,
@@ -1192,10 +1192,10 @@ def test_a_missing_name_is_skipped_and_reported(tmp_path: Path) -> None:
 def test_missing_benchmark_or_vix_or_bad_parameters_raise(tmp_path: Path) -> None:
     dates, closes = _closes()
     no_spy = {s: px for s, px in closes.items() if s != "spy"}
-    with pytest.raises(LookupError, match="SPY benchmark"):
+    with pytest.raises(DataNotKnown, match="SPY benchmark"):
         _collect(_store(tmp_path / "a", no_spy, dates), list(no_spy))
     empty = DeltaLakeStore(tmp_path / "b")
-    with pytest.raises(LookupError, match="VIX"):
+    with pytest.raises(DataNotKnown, match="VIX"):
         _collect(empty, ["n00"])
     store = _store(tmp_path / "c", closes, dates)
     for kw in (
@@ -1215,6 +1215,26 @@ def test_missing_benchmark_or_vix_or_bad_parameters_raise(tmp_path: Path) -> Non
         }
         with pytest.raises(ValueError):
             collect_periods(store, **args)  # type: ignore[arg-type]
+
+
+def test_a_benchmark_missing_its_close_column_is_a_bug_not_data_not_known(
+    tmp_path: Path,
+) -> None:
+    """A missing column is schema drift, a 500 once batch 7 drops the route
+    translators (``docs/adr/0037`` Decision 2). Relabelled as "no SPY
+    benchmark known" it would read as a 404 and hide the bug."""
+    dates, closes = _closes()
+    names = _names(closes)
+    store = _store(tmp_path, {s: closes[s] for s in names}, dates)
+    spy = closes["spy"]
+    store.write_bronze(
+        dataset_id("spy"),
+        INGEST,
+        pd.DataFrame({"symbol": "SPY", "trade_date": dates, "open": spy, "adj_close": spy}),
+    )
+    with pytest.raises(KeyError, match="close") as raised:
+        _collect(store, names)
+    assert not isinstance(raised.value, DataNotKnown)
 
 
 def test_dividends_enter_the_price_at_the_entry_date(tmp_path: Path) -> None:

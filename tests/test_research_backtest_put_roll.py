@@ -20,7 +20,7 @@ import pandas as pd
 import pytest
 
 from tail_lab.contracts.ohlcv import dataset_id
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.backtest import put_roll
 from tail_lab.research.backtest.brokerage import roll_cost
 from tail_lab.research.backtest.growth import time_average_growth
@@ -476,7 +476,7 @@ def test_run_put_roll_validates_inputs() -> None:
 def test_run_put_roll_raises_when_window_too_short() -> None:
     prices = _flat_with_dips(REALIZED_VOL_WINDOW + 3, {})
     realized_vol = pd.Series(np.full(REALIZED_VOL_WINDOW + 3, 0.3), index=prices.index)
-    with pytest.raises(LookupError, match="not enough price history"):
+    with pytest.raises(DataNotKnown, match="not enough price history"):
         run_put_roll(
             prices,
             realized_vol,
@@ -618,9 +618,21 @@ def test_compute_put_backtest_time_average_growth_matches_the_pure_function(
         assert result.time_average_growth == expected
 
 
+class _EmptyBronze(DeltaLakeStore):
+    """A snapshot that resolves but holds no rows."""
+
+    def read_bronze_as_of(self, dataset: str, as_of: dt.date) -> pd.DataFrame:
+        return pd.DataFrame()
+
+
+def test_an_empty_ohlcv_snapshot_is_not_known(tmp_path: Path) -> None:
+    with pytest.raises(DataNotKnown, match="no OHLCV for spy known as of 2026-03-01"):
+        put_roll.load_ohlcv_prices(_EmptyBronze(tmp_path), "spy", dt.date(2026, 3, 1))
+
+
 def test_compute_put_backtest_missing_symbol_raises(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
-    with pytest.raises(LookupError, match="no OHLCV"):
+    with pytest.raises(DataNotKnown, match="no OHLCV"):
         compute_put_backtest(
             store,
             asset="nope",

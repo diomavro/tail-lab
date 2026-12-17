@@ -20,7 +20,7 @@ from tail_lab.contracts.regime import (
     classify_credit_level,
     classify_vix_level,
 )
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.regimes.timeline import (
     CreditHistoryError,
     NoCreditHistory,
@@ -29,6 +29,7 @@ from tail_lab.research.regimes.timeline import (
     label_credit_series,
     label_vix_series,
     load_credit_oas,
+    load_vix_close,
     regime_on_or_before,
     regime_segments,
 )
@@ -123,8 +124,20 @@ def test_compute_regime_timeline_respects_no_look_ahead(tmp_path: Path) -> None:
 
 def test_compute_regime_timeline_missing_vix_raises(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
-    with pytest.raises(LookupError, match="no VIX"):
+    with pytest.raises(DataNotKnown, match="no VIX"):
         compute_regime_timeline(store, as_of=dt.date(2026, 3, 2))
+
+
+class _EmptyBronze(DeltaLakeStore):
+    """A snapshot that resolves but holds no rows."""
+
+    def read_bronze_as_of(self, dataset: str, as_of: dt.date) -> pd.DataFrame:
+        return pd.DataFrame()
+
+
+def test_an_empty_vix_snapshot_is_not_known(tmp_path: Path) -> None:
+    with pytest.raises(DataNotKnown, match="no VIX known as of 2026-03-02"):
+        load_vix_close(_EmptyBronze(tmp_path), as_of=dt.date(2026, 3, 2))
 
 
 # ---- the credit-spread widening (`docs/END_STATE.md` §1.3) -----------------
@@ -468,7 +481,7 @@ def test_regime_on_or_before_uses_last_trading_day() -> None:
     # A Saturday resolves to Friday's regime (last trading day on or before).
     assert regime_on_or_before(timeline, dt.date(2022, 3, 5)) == "calm"
     assert regime_on_or_before(timeline, dt.date(2022, 3, 8)) == "crisis"
-    with pytest.raises(LookupError, match="predates"):
+    with pytest.raises(DataNotKnown, match="predates"):
         regime_on_or_before(timeline, dt.date(2022, 1, 1))
 
 

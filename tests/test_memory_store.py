@@ -70,6 +70,20 @@ def test_lookup_unknown_pair_is_none(tmp_path: Path) -> None:
     assert mem.lookup("h-deadbeef", "calm") is None
 
 
+class _BrokenBlobs(BlobStore):
+    def read_json(self, key: str) -> dict[str, object]:
+        raise KeyError(key)
+
+
+def test_lookup_lets_a_lookup_error_that_is_not_a_missing_blob_through(tmp_path: Path) -> None:
+    """Only an absent blob means "never tested". A ``KeyError`` from a bug is
+    also a ``LookupError``; read as ``None`` it would hide the bug as a fresh
+    rule (``docs/adr/0037`` Decision 2)."""
+    mem = HypothesisMemory(_BrokenBlobs(tmp_path))
+    with pytest.raises(KeyError):
+        mem.lookup("h-deadbeef", "calm")
+
+
 def test_repeat_record_bumps_run_count_not_a_new_node(tmp_path: Path) -> None:
     mem = _mem(tmp_path)
     spec = RuleSpec(asset="spy", moneyness_pct=5, tenor_weeks=4, lookback_years=4)

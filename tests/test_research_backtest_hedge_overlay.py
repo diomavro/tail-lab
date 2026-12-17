@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.backtest.hedge_overlay import (
     COLE_WINDOW,
     MIN_MARGIN,
@@ -428,7 +428,7 @@ def test_an_as_of_inside_the_letters_window_clips_it_and_reads_nothing_later() -
 
 def test_too_short_an_overlap_raises_with_the_reason() -> None:
     index = _monthly(10)
-    with pytest.raises(LookupError, match="common trading days"):
+    with pytest.raises(DataNotKnown, match="common trading days"):
         evaluate_window(_pump(index), _flat(index), start=index[0].date(), end=index[-1].date())
 
 
@@ -463,7 +463,7 @@ def test_compute_is_point_in_time(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
     ingest = dt.date(2017, 6, 30)
     _seed(store, ingest, ("SPX", "PPUT"))
-    with pytest.raises(LookupError, match="no Cboe strategy indices"):
+    with pytest.raises(DataNotKnown, match="no Cboe strategy indices"):
         compute_hedge_overlay(store, as_of=ingest - dt.timedelta(days=1))
 
 
@@ -471,7 +471,7 @@ def test_compute_needs_spx(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
     ingest = dt.date(2017, 6, 30)
     _seed(store, ingest, ("PPUT",))
-    with pytest.raises(LookupError, match="no SPX rows"):
+    with pytest.raises(DataNotKnown, match="no SPX rows"):
         compute_hedge_overlay(store, as_of=ingest)
 
 

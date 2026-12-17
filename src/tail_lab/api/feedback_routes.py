@@ -27,6 +27,7 @@ from tail_lab.api.auth import RequireToken
 from tail_lab.api.deps import FeedbackDep
 from tail_lab.api.schemas import FeedbackCreateRequest, FeedbackListResponse
 from tail_lab.feedback.store import FeedbackRecord
+from tail_lab.lake.blob_store import BlobNotFound
 
 router = APIRouter()
 
@@ -49,5 +50,5 @@ def list_feedback(store: FeedbackDep) -> FeedbackListResponse:
 def resolve_feedback(feedback_id: str, store: FeedbackDep) -> FeedbackRecord:
     try:
         return store.resolve(feedback_id)
-    except LookupError as exc:
+    except BlobNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
