@@ -1495,6 +1495,49 @@ def test_surface_and_strike_preview_never_splice_the_panel(
     assert calls == ["spliced"]
 
 
+def test_the_surface_serves_its_one_research_call_and_logs_its_run(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR 0037 Decision 5: the route is deps, one ``compute_surface`` call
+    (the reads and the dividend fallback, in ``research/surface/reads.py``),
+    its ``code_sha`` stamp and its log. A route reading the lake inline
+    would serve the same body, so only the call shows it; the memo serves a
+    repeat without a second call or a second line. The line is pinned field
+    by field: it is the only record of which snapshots a reading came from."""
+    from tail_lab.config import Settings
+    from tail_lab.contracts.option_chain import DATASET
+    from tests.test_research_dividends import seed_tiingo_eod
+
+    store = app.dependency_overrides[get_lake_store]()
+    today = dt.datetime.now(dt.UTC).date()
+    _seed_chain(store, today)
+    seed_tiingo_eod(store, ["spy"], today)
+    monkeypatch.setattr(putlab_routes, "get_settings", lambda: Settings(code_sha="abc1234"))
+    calls = _counted(monkeypatch, "compute_surface")
+    params = {"asset": "SPY", "moneyness_pct": 7, "as_of": today.isoformat()}
+    with caplog.at_level("INFO", logger="tail_lab.api.putlab"):
+        body = client.get("/api/putlab/surface", params=params).json()
+        assert client.get("/api/putlab/surface", params=params).json() == body
+    assert calls == [1]
+    chain = store.bronze_snapshot_id(DATASET, today)
+    ohlcv = store.bronze_snapshot_id(dataset_id("spy"), today)
+    assert (body["chain_snapshot"], body["ohlcv_snapshot"], body["code_sha"]) == (
+        chain,
+        ohlcv,
+        "abc1234",
+    )
+    surface = body["surface"]
+    lines = [
+        r.getMessage() for r in caplog.records if "event=api.putlab.surface " in r.getMessage()
+    ]
+    assert lines == [
+        f"event=api.putlab.surface dividend_snapshot={store.bronze_snapshot_id('tiingo_eod', today)} "
+        f"asset=spy as_of={today} moneyness_pct=7 tenor_days=30 "
+        f"expiration={surface['expiration']} chain_snapshot={chain} ohlcv_snapshot={ohlcv} "
+        f"code_sha=abc1234 anchors=3 dispersion={surface['anchors']['dispersion']:.6g}"
+    ]
+
+
 # ---------------------------------------------------------------- Overlay
 
 
