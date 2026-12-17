@@ -1,4 +1,4 @@
-import type { RegimeLabel } from '../../api/client'
+import type { RegimeLabel } from '../api/client'
 
 /* One palette for the regime bands, so "crisis" is the same colour on every tab
  * that draws it (Regime, Marks). */

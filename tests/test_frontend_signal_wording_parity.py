@@ -15,7 +15,7 @@ from tail_lab.research.backtest import beyond_vol, signal_test, walk_forward
 ROOT = Path(__file__).resolve().parents[1]
 WORDING = ROOT / "frontend/src/components/putlab/signalWording.ts"
 CLIENT = ROOT / "frontend/src/api/client.ts"
-PREREGISTERED = ROOT / "frontend/src/components/putlab/preregistered.ts"
+PREREGISTERED = ROOT / "frontend/src/shared/preregistered.ts"
 REAL_RESULT = ROOT / "docs/research/0035/REAL_RESULT.json"
 
 

@@ -1,4 +1,4 @@
-import { PutLab } from './components/putlab/PutLab'
+import { PutLab } from './shell/PutLab'
 import './App.css'
 
 function App() {

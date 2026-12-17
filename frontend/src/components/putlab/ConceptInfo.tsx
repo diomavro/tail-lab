@@ -5,8 +5,9 @@ import { CONCEPTS, type Concept, type ConceptId } from '../../content/concepts'
 
 // An inline "ⓘ" affordance next to any label that has a deep concept
 // explanation in content/concepts.ts. Renders a fixed-position popover
-// (portaled to document.body) so it is never clipped by a horizontally
-// scrolling ancestor like the ranking or ledger tables. See the Glossary tab
+// (portaled out to its tab panel, or the body from the rail) so it is never
+// clipped by a horizontally scrolling ancestor like the ranking or ledger
+// tables, and hides with its tab. See the Glossary tab
 // (views/GlossaryView.tsx) for the full reference -- this is the "look it up
 // right here" version.
 //
@@ -49,6 +50,14 @@ export function ConceptInfo({ id }: { id: ConceptId }) {
   const popRef = useRef<HTMLDivElement | null>(null)
   // Where the page was scrolled when the dialog / tooltip opened.
   const openAt = useRef({ x: 0, y: 0 })
+  // Where the dialog and tooltip are portaled: the ⓘ's own tab panel, else the
+  // body (the rail). Fixed, and above every scrolling table, so no scroller
+  // clips them either way; inside the panel, they are hidden with it, in the
+  // same commit, when the reader opens another tab (<Activity> keeps the tab
+  // mounted, display:none). Closing them alone would not do: React runs a
+  // hidden tab's state updates at idle priority, about a second later.
+  const [host, setHost] = useState<Element>(document.body)
+  const takeHost = () => setHost(buttonRef.current?.closest('[role="tabpanel"]') ?? document.body)
 
   const close = () => setOpen(false)
 
@@ -65,6 +74,7 @@ export function ConceptInfo({ id }: { id: ConceptId }) {
   }
   const showTip = () => {
     openAt.current = { x: window.scrollX, y: window.scrollY }
+    takeHost()
     placeTip()
   }
   const hideTip = () => setTipPos(null)
@@ -85,6 +95,7 @@ export function ConceptInfo({ id }: { id: ConceptId }) {
     const rect = buttonRef.current?.getBoundingClientRect()
     if (!rect) return
     openAt.current = { x: window.scrollX, y: window.scrollY }
+    takeHost()
     const left = Math.max(12, Math.min(rect.left, window.innerWidth - POP_WIDTH - 12))
     // A label near the foot of the screen opens the dialog above itself,
     // rather than below the fold where it cannot be read.
@@ -151,6 +162,18 @@ export function ConceptInfo({ id }: { id: ConceptId }) {
     }
   }, [tipPos])
 
+  // Closed when this ⓘ's effects are torn down, which a hidden tab's are: the
+  // reader who returns finds the tab as left, minus a popover whose fixed
+  // position the page may since have scrolled away from. The close lands at
+  // idle priority; until then the hidden panel hides it.
+  useEffect(
+    () => () => {
+      setOpen(false)
+      setTipPos(null)
+    },
+    [],
+  )
+
   const tipShown = tipPos !== null && !open
 
   return (
@@ -186,7 +209,7 @@ export function ConceptInfo({ id }: { id: ConceptId }) {
           >
             {concept.short}
           </div>,
-          document.body,
+          host,
         )}
       {open &&
         pos &&
@@ -206,7 +229,7 @@ export function ConceptInfo({ id }: { id: ConceptId }) {
               <strong>How to read it.</strong> {concept.howToRead}
             </p>
           </div>,
-          document.body,
+          host,
         )}
     </>
   )

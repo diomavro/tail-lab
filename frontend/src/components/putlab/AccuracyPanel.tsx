@@ -1,5 +1,5 @@
 import type { AccuracyResponse } from '../../api/client'
-import type { ResourceState } from './PutLab'
+import type { ResourceState } from '../../shared/resourceState'
 import { Th } from './Th'
 
 // "How wrong is this?" -- the constitutional companion to every backtest result

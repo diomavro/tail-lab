@@ -7,8 +7,8 @@ import type {
   OverlayWindow,
   ProgramOverlay,
 } from '../api/book'
-import { dots, poly, type Label, type Pt } from '../components/putlab/chart'
-import { ChartLabels } from '../components/putlab/ChartLabels'
+import { dots, poly, type Label, type Pt } from '../shared/chart'
+import { ChartLabels } from '../shared/ChartLabels'
 import { fmtFixed } from '../components/putlab/format'
 import { HoldSize } from './HoldSize'
 import { Th } from '../components/putlab/Th'

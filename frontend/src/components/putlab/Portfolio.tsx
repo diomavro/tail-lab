@@ -8,7 +8,7 @@ import {
   type UniverseMember,
   type Verdict,
 } from '../../api/client'
-import { StatK } from './StatK'
+import { StatK } from '../../shared/StatK'
 import { Th } from './Th'
 import { EquityCurve } from './EquityCurve'
 import { fmtDollar, fmtPct } from './format'

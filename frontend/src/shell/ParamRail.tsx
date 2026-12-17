@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { CadenceResponse, DataQualityResponse, UniverseMember } from '../../api/client'
-import type { TabId } from './PutLab'
-import { ConceptInfo } from './ConceptInfo'
+import type { CadenceResponse, DataQualityResponse, UniverseMember } from '../api/client'
+import type { TabId } from './tabs'
+import { ConceptInfo } from '../components/putlab/ConceptInfo'
 import { RAIL, railSummary, type RailSection } from './rail'
 import {
   PUTLAB_ASSETS,
@@ -12,7 +12,7 @@ import {
   PUTLAB_TENORS,
   PUTLAB_YEARS,
   type PutLabControls,
-} from './types'
+} from '../components/putlab/types'
 
 /* The one control surface.
  *

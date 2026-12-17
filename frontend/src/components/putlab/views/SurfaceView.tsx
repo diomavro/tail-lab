@@ -7,13 +7,13 @@ import type {
   SurfaceResponse,
   SurfaceRung,
 } from '../../../api/client'
-import { dots, logTicks, poly, tickText, type Label, type Pt } from '../chart'
-import { ChartLabels } from '../ChartLabels'
+import { dots, logTicks, poly, tickText, type Label, type Pt } from '../../../shared/chart'
+import { ChartLabels } from '../../../shared/ChartLabels'
 import { fmtFixed } from '../format'
 import { SmileSection } from './SmileSection'
-import type { ResourceState } from '../PutLab'
+import type { ResourceState } from '../../../shared/resourceState'
 import type { PutLabControls } from '../types'
-import { StatK } from '../StatK'
+import { StatK } from '../../../shared/StatK'
 import { Th } from '../Th'
 
 /* The Surface: the market's implied tail index beside the realised one.

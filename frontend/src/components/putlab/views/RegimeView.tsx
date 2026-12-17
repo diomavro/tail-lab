@@ -5,8 +5,9 @@ import type {
 } from '../../../api/client'
 import { ConceptInfo } from '../ConceptInfo'
 import { fmtFixed } from '../format'
-import type { ResourceState } from '../PutLab'
-import { REGIME_FILL, REGIME_ORDER } from '../regimeColors'
+import type { ResourceState } from '../../../shared/resourceState'
+import { REGIME_FILL, REGIME_ORDER } from '../../../shared/regimeColors'
+import type { ReadState } from '../../../shared/resource'
 import { Th } from '../Th'
 
 /* "What regime are we in?"
@@ -18,21 +19,41 @@ import { Th } from '../Th'
  * The VIX-stretch reading (z-score, close, 20d mean, 20d std) is back. The old
  * stylesheet still carried a `.vix-panel .tile` rule with nothing rendering into
  * it; the numbers had quietly gone missing from the view they belong to.
+ *
+ * The timeline is a read with three ways not to have one, and each says which
+ * (B1, docs/adr/0038): still loading, failed (the shell reads it once, so a
+ * failure is final until a reload), or read but empty. A "Loading" that never
+ * ends is not one of them.
  */
 
 const signedPct = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(2)}%`
 
 interface Props {
-  regimes: RegimeTimelineView | null
+  regimes: ReadState<RegimeTimelineView>
   vix: VixStretchResponse | null
   accuracy: ResourceState<AccuracyResponse>
 }
 
-export function RegimeView({ regimes, vix, accuracy }: Props) {
-  if (!regimes || regimes.segments.length === 0) {
+export function RegimeView({ regimes: read, vix, accuracy }: Props) {
+  if (read.status === 'loading') {
     return (
       <p className="pl-status" role="status" aria-live="polite">
         Loading the regime timeline…
+      </p>
+    )
+  }
+  if (read.status === 'error' || read.status === 'absent') {
+    return (
+      <p className="pl-status pl-status-error" role="alert">
+        The regime timeline could not be read: {read.message}. Reload the page to try again.
+      </p>
+    )
+  }
+  const regimes = read.data
+  if (regimes.segments.length === 0) {
+    return (
+      <p className="pl-status" role="status">
+        No regime history as of {regimes.as_of}: the timeline has no sessions to show.
       </p>
     )
   }

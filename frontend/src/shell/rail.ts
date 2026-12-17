@@ -1,5 +1,5 @@
-import type { TabId } from './PutLab'
-import { deltaLabel, PUTLAB_TENORS, type PutLabControls } from './types'
+import type { TabId } from './tabs'
+import { deltaLabel, PUTLAB_TENORS, type PutLabControls } from '../components/putlab/types'
 
 // Which of the shared controls each tab reads. ParamRail renders exactly
 // these, and PutLab skips the rail on a tab whose list is empty.
@@ -10,7 +10,7 @@ import { deltaLabel, PUTLAB_TENORS, type PutLabControls } from './types'
 export type RailSection = 'universe' | 'notional' | 'strike' | 'delta' | 'tenor' | 'years'
 
 /** What each tab reads from the shared controls -- audited against the fetch
- *  keys in PutLab.tsx and the views' own reads. One state behind all of them,
+ *  keys in reads.ts and the views' own reads. One state behind all of them,
  *  so a strike set on one tab is the strike on the next. */
 export const RAIL: Record<TabId, readonly RailSection[]> = {
   // Backtest, sweep, verdict and prefetch read all five.
@@ -21,7 +21,8 @@ export const RAIL: Record<TabId, readonly RailSection[]> = {
   // (read_surface), so both stay; years never enter.
   surface: ['universe', 'strike', 'tenor'],
   // Owns its own basket and window (Portfolio.tsx); it seeds that window from
-  // the shared years once, at mount, and never reads the controls again.
+  // the shared years once, at mount, and never reads the controls again (the
+  // shell keys it on them, so a years change elsewhere re-seeds it).
   portfolio: [],
   // Reads nothing from the controls; its plan inputs are page-scoped.
   book: [],
@@ -30,7 +31,7 @@ export const RAIL: Record<TabId, readonly RailSection[]> = {
   // (accuracy.select_reference), so those two drive numbers on this tab.
   regime: ['strike', 'tenor'],
   // Marks picks its own name: its list is every name with a quote, not the
-  // screened universe.
+  // screened universe. It opens on the rail's name (the shell keys it on it).
   marks: [],
   glossary: [],
   // Reads nothing from the controls: its figures are a committed study.

@@ -6,7 +6,7 @@ import {
   type MarksSource,
   type RegimeTimelineView,
 } from '../../../api/client'
-import { REGIME_FILL, REGIME_ORDER } from '../regimeColors'
+import { REGIME_FILL, REGIME_ORDER } from '../../../shared/regimeColors'
 import { Th } from '../Th'
 import { BAND_LABEL, type Measure } from './marksShared'
 

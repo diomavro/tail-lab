@@ -1,7 +1,7 @@
 import type { RegimeVerdictResponse, Verdict } from '../../api/client'
 import { fmtDollar, fmtMult } from './format'
-import type { ResourceState } from './PutLab'
-import { StatK } from './StatK'
+import type { ResourceState } from '../../shared/resourceState'
+import { StatK } from '../../shared/StatK'
 
 // The Put Lab's live regime verdict (docs/adr/0015): split the current backtest
 // by the regime each roll was ENTERED in, and show whether the strategy paid off

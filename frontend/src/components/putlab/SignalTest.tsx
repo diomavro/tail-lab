@@ -4,7 +4,7 @@ import { CONCEPTS, isConceptId } from '../../content/concepts'
 import { BeyondVolSentence, GammaChart } from './BeyondVol'
 import { ConceptInfo } from './ConceptInfo'
 import { fmtFixed, fmtP, fmtPct } from './format'
-import { provenanceLine } from './provenance'
+import { provenanceLine } from '../../shared/provenance'
 import { exBestText, pct1, sentenceText, STATUS_LABEL, STATUS_TAG, windowText } from './signalWording'
 import { Th } from './Th'
 
