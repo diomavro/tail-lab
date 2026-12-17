@@ -22,12 +22,20 @@ from __future__ import annotations
 
 import logging
 from functools import partial
-from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
 
 from tail_lab.api.auth import RequireToken
-from tail_lab.api.deps import AsOfDep, AssetQuery, LakeStoreDep, MemoryDep, SettingsDep
+from tail_lab.api.deps import (
+    AsOfDep,
+    AssetQuery,
+    LakeStoreDep,
+    MemoryDep,
+    Moneyness,
+    SettingsDep,
+    TenorWeeks,
+    Years,
+)
 from tail_lab.api.schemas import (
     MemoryPriorArt,
     MemoryPriorArtSection,
@@ -50,20 +58,17 @@ logger = logging.getLogger("tail_lab.api.putlab.memory")
 RECORD_NOTIONAL = 1000.0
 
 
-#: The rule's parameters, shared by the write and the read. The ticker is an
-#: ``AssetQuery`` like every other route's; ``RuleSpec`` lower-cases it too, so
-#: the memory address is the same either way.
-_Moneyness = Annotated[float, Query(gt=0, lt=100)]
-_TenorWeeks = Annotated[float, Query(gt=0, le=52)]
-_Years = Annotated[float, Query(gt=0, le=20)]
+# The rule's parameters are deps' shared aliases. The ticker is an
+# ``AssetQuery`` like every other route's; ``RuleSpec`` lower-cases it too, so
+# the memory address is the same either way.
 
 
 @router.post("/api/putlab/memory/record", dependencies=[RequireToken])
 def record_verdict(
     asset: AssetQuery,
-    moneyness_pct: _Moneyness,
-    tenor_weeks: _TenorWeeks,
-    years: _Years,
+    moneyness_pct: Moneyness,
+    tenor_weeks: TenorWeeks,
+    years: Years,
     resolved: AsOfDep,
     store: LakeStoreDep,
     memory: MemoryDep,
@@ -138,9 +143,9 @@ def record_verdict(
 @router.get("/api/putlab/memory")
 def prior_art(
     asset: AssetQuery,
-    moneyness_pct: _Moneyness,
-    tenor_weeks: _TenorWeeks,
-    years: _Years,
+    moneyness_pct: Moneyness,
+    tenor_weeks: TenorWeeks,
+    years: Years,
     memory: MemoryDep,
 ) -> MemoryPriorArt:
     spec_for = partial(

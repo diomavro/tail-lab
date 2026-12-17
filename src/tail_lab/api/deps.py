@@ -111,6 +111,11 @@ MemoryDep = Annotated[HypothesisMemory, Depends(get_memory_store)]
 FeedbackDep = Annotated[FeedbackStore, Depends(get_feedback_store)]
 QuarantineDep = Annotated[BlobStore, Depends(get_quarantine_blobs)]
 AsOfDep = Annotated[dt.date, Depends(resolve_as_of)]
+#: A put's strike, tenor and lookback, as the routes that take them bound them.
+#: A default, where a route has one, goes after ``=``.
+Moneyness = Annotated[float, Query(gt=0, lt=100)]
+TenorWeeks = Annotated[float, Query(gt=0, le=52)]
+Years = Annotated[float, Query(gt=0, le=20)]
 #: A ticker query parameter, checked against :data:`TICKER_PATTERN` and
 #: lower-cased, which is how every table and memo key spells it.
 AssetQuery = Annotated[
