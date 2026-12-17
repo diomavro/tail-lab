@@ -84,7 +84,7 @@ from tail_lab.research.backtest.index_replication import (
     IndexReplicationResult,
     compute_index_replication,
 )
-from tail_lab.research.backtest.marks import MarkedSchedule, mark_schedule
+from tail_lab.research.backtest.marks import MarkedSchedule
 from tail_lab.research.backtest.metric_screen import (
     MetricScreenComparison,
     compare_metric_screens,
@@ -105,7 +105,12 @@ from tail_lab.research.backtest.put_roll import (
 from tail_lab.research.backtest.quote_fills import panel_snapshot_id
 from tail_lab.research.backtest.ranking import BENCHMARK, UniverseRanking, rank_universe
 from tail_lab.research.backtest.regime_verdict import RegimeVerdict, compute_regime_verdict
-from tail_lab.research.backtest.roll_schedule import RollSchedule, build_roll_schedule
+from tail_lab.research.backtest.roll_schedule import RollSchedule
+from tail_lab.research.backtest.roll_schedule_reads import (
+    QuotedSchedule,
+    compute_marked_schedule,
+    compute_roll_schedule,
+)
 from tail_lab.research.backtest.signal_test import (
     CONFIRMATORY_SETTING,
     SignalTestResult,
@@ -1045,32 +1050,26 @@ def putlab_roll_schedule_marked(
     the data, not a verdict on the trade, and the two are deliberately
     distinguishable.
     """
-    schedule = putlab_roll_schedule(
+    ranking = _rank_cached(
+        store,
         moneyness_pct=moneyness_pct,
         tenor_weeks=tenor_weeks,
         years=years,
+        resolved=resolved,
+    )
+    run = compute_marked_schedule(
+        store,
+        ranking.ranked,
+        as_of=resolved,
         notional=notional,
         top_k=top_k,
-        resolved=resolved,
-        store=store,
+        screen_moneyness_pct=moneyness_pct,
+        screen_tenor_weeks=tenor_weeks,
+        lookback_years=years,
     )
-    try:
-        chain = store.read_bronze_as_of(OPTION_CHAIN_DATASET, resolved)
-    except LookupError:
-        # Before the first sweep, or as-of a date that predates it. Every leg
-        # marks as not_collected, which is the honest answer.
-        chain = pd.DataFrame()
-    marked = mark_schedule(schedule, chain)
-    log_event(
-        logger,
-        "api.putlab.roll_schedule_marked",
-        as_of=resolved,
-        schedule_id=marked.schedule_id,
-        legs=len(marked.legs),
-        quoted=marked.quoted_legs,
-        quote_session=marked.quote_session,
-    )
-    return marked
+    _log_roll_schedule(ranking, run.quoted)
+    log_event(logger, "api.putlab.roll_schedule_marked", **run.log_fields())
+    return run.marked
 
 
 @router.get("/api/putlab/roll-schedule")
@@ -1104,41 +1103,22 @@ def putlab_roll_schedule(
         years=years,
         resolved=resolved,
     )
-
-    # The model's own premium, for the top K only: one lake read per leg, so a
-    # schedule costs a handful of reads on top of the (cached) screen rather
-    # than one per universe member.
-    wanted = sorted(
-        (r for r in ranking.ranked if r.best_annualized is not None),
-        key=lambda r: -(r.best_annualized or 0.0),
-    )[:top_k]
-    sigma_by_asset: dict[str, float] = {}
-    q_by_asset: dict[str, float] = {}
-    for row in wanted:
-        try:
-            _, realized_vol_proxy = load_asof_series(store, row.asset, resolved)
-        except LookupError:  # pragma: no cover - it ranked, so it has data
-            continue
-        trailing = realized_vol_proxy.dropna()
-        if not trailing.empty:
-            sigma_by_asset[row.asset] = float(trailing.iloc[-1])
-        # Read fresh, while `ranking` may be the memo's copy: for up to one memo
-        # refresh (15 min) after a weekly Tiingo ingest, the quoted premium uses
-        # the new q and the ranking that picked the leg the old one. Accepted:
-        # q moves by basis points week to week, and the next refresh realigns.
-        q_by_asset[row.asset] = dividend_lookup(store, row.asset, resolved).lookup(resolved).q
-
-    schedule = build_roll_schedule(
+    quoted = compute_roll_schedule(
+        store,
         ranking.ranked,
         as_of=resolved,
         notional=notional,
         top_k=top_k,
-        sigma_by_asset=sigma_by_asset,
         screen_moneyness_pct=moneyness_pct,
         screen_tenor_weeks=tenor_weeks,
         lookback_years=years,
-        q_by_asset=q_by_asset,
     )
+    _log_roll_schedule(ranking, quoted)
+    return quoted.schedule
+
+
+def _log_roll_schedule(ranking: UniverseRanking, quoted: QuotedSchedule) -> None:
+    """The ``putlab.roll_schedule`` run line, which both schedule routes write."""
     log_event(
         logger,
         "putlab.roll_schedule",
@@ -1146,17 +1126,8 @@ def putlab_roll_schedule(
         # (possibly memoised) ranking that picked the legs, and the fresh read
         # the premiums were quoted on. Log both rather than claim one.
         ranking_dividend_snapshot=_cited_dividend_snapshot(ranking),
-        premium_dividend_snapshot=dividend_snapshot_id(store, resolved),
-        as_of=resolved,
-        moneyness_pct=moneyness_pct,
-        tenor_weeks=tenor_weeks,
-        years=years,
-        notional=notional,
-        code_sha=get_settings().code_sha,
-        schedule_id=schedule.schedule_id,
-        n_legs=len(schedule.legs),
+        **quoted.log_fields(code_sha=get_settings().code_sha),
     )
-    return schedule
 
 
 @router.get("/api/putlab/leaderboard")
