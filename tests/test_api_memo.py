@@ -404,3 +404,17 @@ def test_a_blocking_warm_is_logged_as_a_warm_not_a_miss(caplog: pytest.LogCaptur
     lines = [r.getMessage() for r in caplog.records if "memo.compute_start" in r.getMessage()]
     assert any("key=warmed" in ln and "reason=warm" in ln for ln in lines)
     assert any("key=visited" in ln and "reason=miss" in ln for ln in lines)
+
+
+# ---- the registry: one reset for every memo (docs/adr/0037 Decision 3) -------
+
+
+def test_a_new_memo_is_reset_because_it_exists() -> None:
+    """No list to remember: building a memo registers it."""
+    from tail_lab.api.memo import reset_all
+
+    memo: RefreshingMemo[str, int] = RefreshingMemo(name="t", fresh_s=10.0, serve_stale_s=100.0)
+    memo.get("k", lambda: 1)
+    reset_all()
+    assert memo.get("k", lambda: 2) == 2
+

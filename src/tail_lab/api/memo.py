@@ -22,6 +22,11 @@ and failed Fly's health check (2026-10-08). Three changes, each logged
 Keys must carry everything the value depends on that can change the answer
 (for the ranking: its parameters and the as-of date), because a stale entry
 is served without recomputing.
+
+Every memo registers itself on construction, and :func:`reset_all` empties
+every one, so a test resets the API's caches without naming any of them and a
+new memo is reset because it exists, not because someone added it to a list
+(``docs/adr/0037`` Decision 3).
 """
 
 from __future__ import annotations
@@ -29,9 +34,10 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import weakref
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 from tail_lab.observability import log_event
 
@@ -40,6 +46,26 @@ logger = logging.getLogger("tail_lab.api.memo")
 
 def _spawn_thread(fn: Callable[[], None]) -> None:
     threading.Thread(target=fn, daemon=True).start()
+
+
+class _Clearable(Protocol):
+    def clear(self) -> None: ...
+
+
+#: Every memo built in this process. Weak, so a memo a test builds and drops
+#: does not live on here; the API's memos are module globals and never drop.
+_REGISTRY: weakref.WeakSet[_Clearable] = weakref.WeakSet()
+_REGISTRY_LOCK = threading.Lock()
+
+
+def reset_all() -> None:
+    """Empty every memo. For tests: a cache keyed on parameters and the as-of
+    date (never on the store) would otherwise serve one test's lake to the
+    next."""
+    with _REGISTRY_LOCK:
+        memos = list(_REGISTRY)
+    for memo in memos:
+        memo.clear()
 
 
 @dataclass(frozen=True)
@@ -70,8 +96,9 @@ class RefreshingMemo[K: Hashable, V]:
         self._name = name
         self._fresh_s = fresh_s
         self._serve_stale_s = serve_stale_s
-        #: A cap for memos keyed on free text (a typed ticker): past it, the
-        #: oldest-computed entries go first. ``None`` for parameter-keyed memos.
+        #: A cap on entries: past it, the oldest-computed go first. Every API
+        #: memo sets one, since keys hold free floats and typed tickers
+        #: (``docs/adr/0037`` Decision 3); ``None`` is for tests' own memos.
         self._max_entries = max_entries
         self._clock = clock
         self._spawn = spawn
@@ -87,6 +114,8 @@ class RefreshingMemo[K: Hashable, V]:
         #: case that waits on this queue: a miss on a key whose stale refresh
         #: is already queued, which a reader then waits for like any flight.
         self._background_slot = threading.Lock()
+        with _REGISTRY_LOCK:
+            _REGISTRY.add(self)
 
     def clear(self) -> None:
         with self._lock:
