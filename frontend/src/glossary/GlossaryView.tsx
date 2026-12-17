@@ -6,7 +6,7 @@ import {
   type Concept,
   type ConceptCategory,
   isConceptId,
-} from '../../../content/concepts'
+} from '../content/concepts'
 
 /* "What do these mean?" — the concept reference.
  *

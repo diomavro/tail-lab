@@ -35,11 +35,11 @@ import { TabNav } from './TabNav'
 
 /** The Pitch carries its whole study (content/pitch_evidence.json) in its
  *  chunk, so only a visitor who opens the tab downloads it. */
-const PitchView = lazy(() => import('../components/putlab/views/PitchView').then((m) => ({ default: m.PitchView })))
+const PitchView = lazy(() => import('../pitch/PitchView').then((m) => ({ default: m.PitchView })))
 // Every tab but the opening Workspace is its own chunk, so the first plot
 // waits only on the code that draws it.
 const BakeOffView = lazy(() => import('../components/putlab/views/BakeOffView').then((m) => ({ default: m.BakeOffView })))
-const GlossaryView = lazy(() => import('../components/putlab/views/GlossaryView').then((m) => ({ default: m.GlossaryView })))
+const GlossaryView = lazy(() => import('../glossary/GlossaryView').then((m) => ({ default: m.GlossaryView })))
 const PortfolioView = lazy(() => import('../components/putlab/views/PortfolioView').then((m) => ({ default: m.PortfolioView })))
 const MarksView = lazy(() => import('../marks/MarksView').then((m) => ({ default: m.MarksView })))
 const RegimeView = lazy(() => import('../regime/RegimeView').then((m) => ({ default: m.RegimeView })))

@@ -93,7 +93,7 @@ def test_the_scanner_reads_the_tree() -> None:
     # The files the sweep converted are really in the tree it scans, the ones
     # ADR 0038 has moved out of components/putlab included.
     assert {
-        "components/putlab/views/PitchView.tsx",
+        "pitch/PitchView.tsx",
         "components/putlab/Ledger.tsx",
         "surface/SurfaceView.tsx",
         "book/LumpBook.tsx",

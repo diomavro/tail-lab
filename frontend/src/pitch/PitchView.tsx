@@ -1,7 +1,7 @@
-import { EVIDENCE as E, LIVE, gateLabel, ruleLabel, ruleShort, type EveryDay, type HedgeConfig, type Standalone } from '../../../content/pitch'
-import { ConceptInfo } from '../ConceptInfo'
-import { fmtFixed } from '../format'
-import { Th } from '../Th'
+import { EVIDENCE as E, LIVE, gateLabel, ruleLabel, ruleShort, type EveryDay, type HedgeConfig, type Standalone } from '../content/pitch'
+import { ConceptInfo } from '../components/putlab/ConceptInfo'
+import { fmtFixed } from '../components/putlab/format'
+import { Th } from '../components/putlab/Th'
 
 /* The Pitch: does the put book have a genuine edge? (docs/adr/0021, 2026-10-27
  * amendment.) Verdict first, then the evidence, then how to kill or rescue it.

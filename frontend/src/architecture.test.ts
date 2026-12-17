@@ -174,11 +174,15 @@ describe('the real tree', () => {
     expect(paths).toContain('shell/PutLab.tsx')
     expect(paths).toContain('marks/MarksChart.tsx')
     expect(paths).toContain('surface/SurfaceView.tsx')
-    // Each migrated folder's imports are seen: the parser finds the Book's, the Marks', the Surface's and the shell's.
+    expect(paths).toContain('pitch/PitchView.tsx')
+    expect(paths).toContain('glossary/GlossaryView.tsx')
+    // Each migrated folder's imports are seen: the parser finds the Book's, the Regime's, the Marks', the Surface's, the Pitch's, the Glossary's and the shell's.
     expect(importsOf('book/OverlayView.tsx', files['book/OverlayView.tsx']!).length).toBeGreaterThan(3)
     expect(importsOf('regime/RegimeView.tsx', files['regime/RegimeView.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('marks/MarksChart.tsx', files['marks/MarksChart.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('surface/SurfaceView.tsx', files['surface/SurfaceView.tsx']!).length).toBeGreaterThan(8)
+    expect(importsOf('pitch/PitchView.tsx', files['pitch/PitchView.tsx']!).length).toBeGreaterThan(3)
+    expect(importsOf('glossary/GlossaryView.tsx', files['glossary/GlossaryView.tsx']!).length).toBeGreaterThan(0)
     expect(importsOf('shell/PutLab.tsx', files['shell/PutLab.tsx']!).length).toBeGreaterThan(8)
   })
 
