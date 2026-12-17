@@ -168,7 +168,9 @@ The wiring around them was never shared, so each panel re-does it:
      which fetches and caches a key without a component, for the shell's
      prefetch (`prefetchCombo`, `PutLab.tsx:252`, `:257`). Like the prefetch
      today (`if (!BACKTEST_CACHE.has(key))`, `PutLab.tsx:251`), `warm` skips
-     a key already cached and sends nothing.
+     a key already cached and sends nothing. A reader of a key that `warm`
+     is still fetching joins that in-flight request rather than sending its
+     own.
    - **The read state machine lives in the same module, with no React.** A
      resource holds a shared cache and an in-flight table, keyed by its key.
      Each consumer reads through its own **read handle**, created lazily by
@@ -181,19 +183,33 @@ The wiring around them was never shared, so each panel re-does it:
      `loading`" and "a state carries the key it was made for" are pinned on
      the handle.
      - **Aborts are reference-counted** per in-flight key. A request is
-       aborted only when its last subscriber leaves or moves on, since one
-       key can have several readers: `SIGNAL_STRIP_CACHE` has two
-       (`PutLab.tsx:449-450`).
+       aborted only when its last subscriber leaves or moves on, so a key
+       shared by several readers is never aborted under one of them.
+       `SIGNAL_STRIP_CACHE` is such a shared key (`PutLab.tsx:449-450`),
+       though its two readers are tab-exclusive today (`:372-373`), so they
+       do not overlap.
      - **A fetch starts only from `subscribe`,** and always through the
        injected clock, even with no debounce. A StrictMode
        subscribe-unsubscribe-subscribe then sends one request, not two.
-     - **Snapshots are cached:** a handle returns the same object until its
-       state changes, as `useSyncExternalStore` requires.
+     - **`snapshot(key)` is pure.** For the key the handle is subscribed to,
+       it returns that key's state. For any other key it returns the key's
+       cached entry if there is one, or else the handle's last `ready` value
+       marked `stale`.
+     - **Snapshots are cached** per key and state: a handle returns the same
+       object until its state or key changes, as `useSyncExternalStore`
+       requires.
    - **`shared/useResource.ts`.** `useResource(resource, params | null,
      { debounceMs })`, where `null` disables the read as the shell's `null`
      keys do today. It is a thin adapter: it keeps one read handle per
-     component (lazily, in a ref), passes the handle's `subscribe` and
-     `getSnapshot` to `useSyncExternalStore`, and holds no logic of its own.
+     component (lazily, in a ref) and holds no logic of its own. **It binds
+     both functions to the key,** because React re-subscribes
+     `useSyncExternalStore` only when `subscribe` itself changes:
+     `subscribe = useCallback(cb => handle.subscribe(key, cb), [handle, key])`
+     and `getSnapshot = () => handle.snapshot(key)`. A key change therefore
+     unsubscribes the old key (its refcount drops, and it is aborted if that
+     was the last subscriber) and subscribes the new one, which starts its
+     debounce. A handle with one stable `subscribe` would never fetch a new
+     key.
      `useAction` is the same over an action handle, which never aborts on
      unsubscribe (below). Node cannot run effects, so the adapters are covered
      by e2e, not Vitest:
@@ -215,7 +231,8 @@ The wiring around them was never shared, so each panel re-does it:
        new key's. A no-flash variant (stale data until the
        new data lands) would be a visible change, and is not part of this ADR.
      - **No settled request leaves it `loading`:** B1's failure mode is a
-       state the store cannot reach, and a Vitest case on the store pins it.
+       state the handle cannot reach, and a Vitest case on the handle pins
+       it.
    - **What counts as absent.** A 404 is `absent`; any other failure is
      `error`. A resource may also declare 422 absent (`absentOn: [404, 422]`),
      which keeps `useRead`'s mapping for `NameSignals` and `NameCoverage`.
@@ -361,7 +378,7 @@ The wiring around them was never shared, so each panel re-does it:
 - **No router.** Putting the tab and controls in the URL is a product
   decision, not wiring.
 - **No component tests in a DOM.** Vitest runs in node only, which is why
-  the hooks' logic sits in a store (Decision 2). Rendered behaviour, the
+  the hooks' logic sits in resources and handles (Decision 2). Rendered behaviour, the
   hooks' adapters included, stays the hermetic e2e suite's job (`ARCHITECTURE.md`: "assert on
   rendered behaviour").
 - **One stylesheet, one control surface, lazy chunks, the hermetic e2e
@@ -409,7 +426,7 @@ The wiring around them was never shared, so each panel re-does it:
   its key's fields verbatim.
 - **A read is shown only for the key it was made for.** `useResource` carries
   the key with its data, so the shell's hand-written name check
-  (`PutLab.tsx:513-518`) becomes the store's guarantee, with a Vitest case.
+  (`PutLab.tsx:513-518`) becomes the handle's guarantee, with a Vitest case.
 
 ### Rollout
 
@@ -475,7 +492,7 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
      existing `instanceof ApiError` still holds. The cut region defines every
      type it uses (`BookDividendBasis` is its own, `client.ts:1296`), so
      `api/book.ts` imports no type from `client.ts`.
-   - **The hooks:** `shared/resource.ts` (resources and the store), with
+   - **The hooks:** `shared/resource.ts` (resources and handles), with
      node tests, and the adapters `shared/useResource.ts` and
      `shared/useAction.ts`. This batch creates `shared/`.
    - **The Book moves to `book/`** (`OverlayView`, `BookPlan`, `BookPlanBar`,
