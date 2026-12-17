@@ -2931,6 +2931,19 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       `beyond_vol` imports from `walk_forward` and what they reach. Keep it
       that way: a test there must not move a helper into or out of that
       closure.
+- [ ] **`dividends._read` can cite one partition and store another
+      (2026-12-17, ADR 0037 batch 6.1 review; predates it).** It takes the
+      `tiingo_eod` id from `bronze_snapshot_id`, then on a memo miss reads
+      the frame through `read_bronze_columns_as_of`, which resolves the
+      date again. If an ingest lands inside the 45 s resolve TTL between
+      the two, the memo stores the newer partition's frame under the older
+      id, for `dividend_lookup` and every backtest that prices dividends.
+      **Fix:** read the frame and its id from one resolution, as
+      `DeltaLakeStore.read_bronze_snapshot_as_of` does for whole partitions
+      (a projected-columns variant), and extend the race test in
+      `tests/test_research_name_coverage.py` to Tiingo.
+      `tests/test_research_dividends.py` spies on
+      `read_bronze_columns_as_of`, so it changes too.
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from
       `metric_screen`, and `_returns` from `ranking`. Make them public.
