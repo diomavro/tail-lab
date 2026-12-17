@@ -3,10 +3,11 @@
 The lump-sum overlay (:mod:`hedge_overlay`) and the contributions plan
 (:mod:`contribution_plan`) both blend a Cboe program against "the S&P 500 with
 its dividends reinvested". Before this module each built that leg itself from
-SPX price plus a flat assumed yield. Now :func:`build_index_leg` builds it once,
-from the store, and both pass the result into their pure ``run_*`` functions,
-so the window clamp, the window-end extension and the degraded-input rule are
-the same on both pages by construction.
+SPX price plus a flat assumed yield. Now :func:`index_leg_from` builds it once,
+from SPY's Tiingo rows (``dividends.index_history``) and the ``rates`` read
+(:func:`read_rates`), and both pass the result into their pure ``run_*``
+functions, so the window clamp, the window-end extension and the
+degraded-input rule are the same on both pages by construction.
 
 **Measured** (``tiingo_eod`` has SPY): SPY's total return from Tiingo's
 ``adj_close`` -- verified dividend-reinvested, so dividends accrue in the price
@@ -76,13 +77,13 @@ from pydantic import BaseModel, Field
 
 from tail_lab.contracts.rates import DATASET as RATES_DATASET
 from tail_lab.contracts.tiingo_eod import DATASET as TIINGO_DATASET
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import BronzeSnapshot, LakeStore
 from tail_lab.research.backtest.index_replication import (
     DAYS_PER_YEAR,
     DEFAULT_DIVIDEND_YIELD,
     SENSITIVITY_YIELDS,
 )
-from tail_lab.research.dividends import IndexHistory, index_history
+from tail_lab.research.dividends import IndexHistory
 
 #: The FRED series the T-bill legs compound: 3-month constant maturity.
 BILL_SERIES = "DGS3MO"
@@ -511,9 +512,12 @@ def measured_leg(
     return IndexLeg(headline=base, rows=tuple(legs), basis=basis)
 
 
-def _read_optional(store: LakeStore, dataset: str, as_of: dt.date) -> tuple[str, str] | None:
+def read_rates(store: LakeStore, as_of: dt.date) -> BronzeSnapshot | None:
+    """The ``rates`` partition known on ``as_of``, its frame and its id from
+    one resolution; ``None`` when there is none (absence is a value). A
+    ``KeyError`` from the store is a bug, never absence, and propagates."""
     try:
-        return dataset, store.bronze_snapshot_id(dataset, as_of)
+        return store.read_bronze_snapshot_as_of(RATES_DATASET, as_of)
     except KeyError:
         # A LookupError subclass, but a store bug, not an absent snapshot.
         raise
@@ -521,24 +525,29 @@ def _read_optional(store: LakeStore, dataset: str, as_of: dt.date) -> tuple[str,
         return None
 
 
-def build_index_leg(store: LakeStore, as_of: dt.date, *, spx: pd.Series) -> IndexLeg:
-    """The index leg as known on ``as_of``: measured from ``tiingo_eod`` when
-    it holds SPY, else the labelled flat-yield fallback on ``spx``.
-
-    Reads ``tiingo_eod`` and ``rates`` point-in-time; either may be absent
-    (that is a value, see the module docstring). A ``KeyError`` from the
-    store is a bug, never absence, and propagates.
-    """
+def index_leg_from(
+    spy: IndexHistory | None,
+    spx: pd.Series,
+    rates: BronzeSnapshot | None,
+    *,
+    as_of: dt.date,
+) -> IndexLeg:
+    """The index leg as known on ``as_of``, from what was read: measured from
+    SPY's Tiingo rows (:func:`~tail_lab.research.dividends.index_history`)
+    when they hold at least two SPY sessions, else the labelled flat-yield
+    fallback on ``spx``, which ignores ``rates``. A measured leg's ``snapshot_ids`` cite the ``tiingo_eod``
+    partition ``spy`` came from and, when given, the ``rates`` partition read
+    (:func:`read_rates`); a fallback leg cites none."""
     spx = spx[spx.index <= pd.Timestamp(as_of)]
-    spy = index_history(store, as_of)
-    if spy is None or spy.snapshot_id is None:
-        return assumed_leg(spx, reason=f"no {TIINGO_DATASET} snapshot known as of {as_of}")
-    if len(spy.rows) < 2:
-        return assumed_leg(spx, reason=f"no SPY history in {TIINGO_DATASET} as of {as_of}")
+    if spy is None or spy.snapshot_id is None or len(spy.rows) < 2:
+        if spy is None or spy.snapshot_id is None:
+            reason = f"no {TIINGO_DATASET} snapshot known as of {as_of}"
+        else:
+            reason = f"no SPY history in {TIINGO_DATASET} as of {as_of}"
+        return assumed_leg(spx, reason=reason)
     ids = {TIINGO_DATASET: spy.snapshot_id}
-    rates_id = _read_optional(store, RATES_DATASET, as_of)
-    rates: pd.DataFrame | None = None
-    if rates_id is not None:
-        rates = store.read_bronze_as_of(RATES_DATASET, as_of)
-        ids[RATES_DATASET] = rates_id[1]
-    return measured_leg(spy, spx, rates, as_of=as_of, snapshot_ids=ids)
+    frame: pd.DataFrame | None = None
+    if rates is not None:
+        frame = rates.frame
+        ids[RATES_DATASET] = rates.snapshot_id
+    return measured_leg(spy, spx, frame, as_of=as_of, snapshot_ids=ids)

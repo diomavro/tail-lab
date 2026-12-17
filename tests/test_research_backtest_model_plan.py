@@ -344,7 +344,7 @@ def test_compute_reads_spx_and_vix_point_in_time(tmp_path: Path) -> None:
     _seed(store, ingest)
     r = compute_model_plan(
         store, as_of=ingest, moneyness_pct=5.0, e0=1.0, monthly=1.0, horizon_years=5
-    )
+    ).plan
     assert r.window is not None
     with pytest.raises(OverlayDataMissing, match="no cboe_strategy known"):
         compute_model_plan(
@@ -385,7 +385,7 @@ def test_compute_needs_spx(tmp_path: Path) -> None:
 
 def test_a_store_bug_is_not_reported_as_missing_data() -> None:
     class BrokenStore:
-        def read_bronze_as_of(self, dataset: str, as_of: dt.date) -> pd.DataFrame:
+        def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> object:
             raise KeyError("typo")
 
     with pytest.raises(KeyError, match="typo"):

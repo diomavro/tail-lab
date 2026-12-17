@@ -48,7 +48,6 @@ from tail_lab.api.schemas import (
     SweepResponse,
 )
 from tail_lab.config import get_settings
-from tail_lab.contracts.cboe_strategy import DATASET as CBOE_STRATEGY_DATASET
 from tail_lab.contracts.ohlcv import dataset_id
 from tail_lab.contracts.option_chain import DATASET as OPTION_CHAIN_DATASET
 from tail_lab.contracts.options_calendar import (
@@ -56,8 +55,6 @@ from tail_lab.contracts.options_calendar import (
     screening_universe,
     universe_symbols,
 )
-from tail_lab.contracts.rates import DATASET as RATES_DATASET
-from tail_lab.contracts.tiingo_eod import DATASET as TIINGO_EOD_DATASET
 from tail_lab.lake.store import LakeStore
 from tail_lab.observability import log_event
 from tail_lab.research.accuracy import (
@@ -68,7 +65,6 @@ from tail_lab.research.accuracy import (
 from tail_lab.research.backtest.benchmark import buy_and_hold, compute_backtest_vs_benchmark
 from tail_lab.research.backtest.contribution_plan import (
     COMPARATOR_KEYS,
-    BookPlanResult,
     PlanRequest,
     compute_book_plan,
 )
@@ -77,8 +73,6 @@ from tail_lab.research.backtest.hedge_overlay import (
     OverlayDataMissing,
     compute_hedge_overlay,
 )
-from tail_lab.research.backtest.hedge_sizing import SizingAnswer
-from tail_lab.research.backtest.index_leg import AssumedYieldTag, LegTag
 from tail_lab.research.backtest.index_replication import (
     IndexReplicationResult,
     compute_index_replication,
@@ -90,7 +84,6 @@ from tail_lab.research.backtest.metric_screen import (
 )
 from tail_lab.research.backtest.model_plan import (
     MEASURED_VOL_GAP,
-    ModelPlanResult,
     compute_model_plan,
 )
 from tail_lab.research.backtest.portfolio import PortfolioResult, run_portfolio
@@ -315,62 +308,9 @@ _MODEL_PLAN_CACHE: RefreshingMemo[
 )
 
 
-def _plan_outcome_fields(plan: BookPlanResult | ModelPlanResult) -> dict[str, object]:
-    """The window and rolling fields both plan endpoints log."""
-    w, r = plan.window, plan.rolling
-    return {
-        # None in the Book's measured mode: log_event would drop the key.
-        "dividend_yield": "measured" if plan.dividend_yield is None else plan.dividend_yield,
-        "refusal": plan.refusal or "none",
-        "window": f"{w.start}..{w.end}" if w else "none",
-        "hedged_irr": w.hedged.irr if w else "none",
-        "comparator_irr": w.comparator.irr if w else "none",
-        "rolling_starts": r.n_starts if r else "none",
-        "share_ahead": r.share_ahead if r else "none",
-        "median_gap": r.median_gap if r else "none",
-    }
-
-
 #: A plan amount past this is a typo or an overflow probe, not a plan; it is
 #: refused (422) before ``inf`` can reach the IRR solver.
 MAX_PLAN_AMOUNT = 1e9
-
-
-def _leg_name(key: LegTag | AssumedYieldTag) -> str:
-    """A per-leg row's name on a log line: ``base``, ``conservative`` or
-    ``q0.014`` (an assumed yield, in the fallback)."""
-    return key.leg if isinstance(key, LegTag) else f"q{key.dividend_yield}"
-
-
-def _rck_interval(sizing: SizingAnswer) -> str:
-    """The drawdown bound's interval as ``lo-hi``, or ``none`` when no mix
-    meets it."""
-    lo, hi = sizing.drawdown.lo, sizing.drawdown.hi
-    return "none" if lo is None or hi is None else f"{lo:.6f}-{hi:.6f}"
-
-
-def _sizing_fields(sizing: SizingAnswer) -> list[tuple[str, object]]:
-    """The size the Book serves for one program and window, as log fields."""
-    return [
-        (
-            "recommended",
-            "withheld" if sizing.recommended_ratio is None else sizing.recommended_ratio,
-        ),
-        ("sizing_reason", sizing.reason),
-        ("w_star", sizing.w_star),
-        ("w_star_grid", sizing.w_star_grid),
-        ("g0", sizing.g0),
-        ("g_star", sizing.g_star),
-        ("margins", ",".join(f"{k}:{v:.6f}" for k, v in sizing.margin_by_leg.items())),
-        ("rck_interval", _rck_interval(sizing)),
-        ("w_rck", "none" if sizing.drawdown.w_rck is None else sizing.drawdown.w_rck),
-        (
-            "rck_meets",
-            "withheld"
-            if sizing.drawdown.recommended_meets is None
-            else sizing.drawdown.recommended_meets,
-        ),
-    ]
 
 
 def _snapshot(store: LakeStore, dataset: str, as_of: dt.date) -> str | None:
@@ -1426,69 +1366,18 @@ def putlab_hedge_overlay(resolved: AsOfDep, store: LakeStoreDep) -> HedgeOverlay
 
 def _compute_hedge_overlay(store: LakeStore, resolved: dt.date) -> HedgeOverlayResponse:
     try:
-        overlay = compute_hedge_overlay(store, as_of=resolved)
+        run = compute_hedge_overlay(store, as_of=resolved)
     except OverlayDataMissing as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    code_sha = get_settings().code_sha
     response = HedgeOverlayResponse(
-        cboe_snapshot=_snapshot(store, CBOE_STRATEGY_DATASET, resolved),
-        tiingo_snapshot=_snapshot(store, TIINGO_EOD_DATASET, resolved),
-        rates_snapshot=_snapshot(store, RATES_DATASET, resolved),
-        code_sha=get_settings().code_sha,
-        overlay=overlay,
+        cboe_snapshot=run.cboe_snapshot_id,
+        tiingo_snapshot=run.tiingo_snapshot_id,
+        rates_snapshot=run.rates_snapshot_id,
+        code_sha=code_sha,
+        overlay=run.overlay,
     )
-    basis = overlay.dividend
-    log_event(
-        logger,
-        "api.putlab.hedge_overlay",
-        as_of=resolved,
-        cboe_snapshot=response.cboe_snapshot,
-        tiingo_snapshot=response.tiingo_snapshot or "none",
-        rates_snapshot=response.rates_snapshot or "none",
-        code_sha=response.code_sha,
-        dividend_source=basis.source,
-        dividend_yield="measured" if overlay.dividend_yield is None else overlay.dividend_yield,
-        assumed_reason=basis.assumed_reason or "none",
-        conservative_reason=basis.conservative_reason or "none",
-        spans=",".join(f"{sp.source}:{sp.start}..{sp.end}:{sp.days}d" for sp in basis.spans),
-        unextended_gap_days=basis.unextended_gap_days,
-        # Flat k=v fields, one set per program and window, so the log line
-        # stays greppable: ``PPUT_cole_outcome=fails``.
-        **{
-            f"{p.index_symbol}_{w.key}_{field}": value
-            for p in overlay.programs
-            for w in p.windows
-            for field, value in (
-                ("start", w.start),
-                ("end", w.end),
-                ("clipped", w.clipped),
-                ("requested", f"{w.requested_start}..{w.requested_end}"),
-                ("best_weight", w.best_weight),
-                ("margin", w.margin),
-                ("outcome", w.outcome),
-                # log_event drops None; "undefined" keeps the key on the line.
-                ("outcome_risk_adjusted", w.outcome_risk_adjusted or "undefined"),
-                (
-                    "best_weight_risk_adjusted",
-                    "undefined"
-                    if w.best_weight_risk_adjusted is None
-                    else w.best_weight_risk_adjusted,
-                ),
-                # The verdict on each leg: "base:fails:-0.002035,conservative:...".
-                (
-                    "legs",
-                    ",".join(f"{_leg_name(r.key)}:{r.outcome}:{r.margin:.6f}" for r in w.legs),
-                ),
-                *_sizing_fields(w.sizing),
-            )
-        },
-        # A window the lake could not cover is a result too (refusals are values).
-        **{
-            f"{p.index_symbol}_{key}_unavailable": reason
-            for p in overlay.programs
-            for key, reason in p.unavailable.items()
-        },
-        **{f"{symbol}_missing": reason for symbol, reason in overlay.missing.items()},
-    )
+    log_event(logger, "api.putlab.hedge_overlay", **run.log_fields(code_sha=code_sha))
     return response
 
 
@@ -1524,7 +1413,7 @@ def _compute_book_plan(
     store: LakeStore, request: PlanRequest, resolved: dt.date
 ) -> BookPlanResponse:
     try:
-        plan = compute_book_plan(store, request, as_of=resolved)
+        run = compute_book_plan(store, request, as_of=resolved)
     except OverlayDataMissing as exc:
         log_event(
             logger,
@@ -1540,33 +1429,15 @@ def _compute_book_plan(
             refused_404=str(exc),
         )
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    code_sha = get_settings().code_sha
     response = BookPlanResponse(
-        cboe_snapshot=_snapshot(store, CBOE_STRATEGY_DATASET, resolved),
-        rates_snapshot=_snapshot(store, RATES_DATASET, resolved),
-        tiingo_snapshot=_snapshot(store, TIINGO_EOD_DATASET, resolved),
-        code_sha=get_settings().code_sha,
-        plan=plan,
+        cboe_snapshot=run.cboe_snapshot_id,
+        rates_snapshot=run.rates_snapshot_id,
+        tiingo_snapshot=run.tiingo_snapshot_id,
+        code_sha=code_sha,
+        plan=run.plan,
     )
-    log_event(
-        logger,
-        "api.putlab.book_plan",
-        as_of=resolved,
-        cboe_snapshot=response.cboe_snapshot,
-        rates_snapshot=response.rates_snapshot or "none",
-        tiingo_snapshot=response.tiingo_snapshot or "none",
-        dividend_source=plan.dividend.source,
-        code_sha=response.code_sha,
-        program=request.program,
-        hedge_ratio=request.hedge_ratio,
-        e0=request.e0,
-        monthly=request.monthly,
-        comparator=request.comparator,
-        horizon_years=request.horizon_years,
-        start=request.start or "default",
-        **_plan_outcome_fields(plan),
-        window_outcome=plan.window.outcome if plan.window else "none",
-        legs=",".join(f"{_leg_name(y.key)}:{y.share_ahead:.4f}" for y in plan.legs) or "none",
-    )
+    log_event(logger, "api.putlab.book_plan", **run.log_fields(code_sha=code_sha))
     return response
 
 
@@ -1614,7 +1485,7 @@ def _compute_model_plan(
     resolved: dt.date,
 ) -> ModelPlanResponse:
     try:
-        plan = compute_model_plan(
+        run = compute_model_plan(
             store,
             as_of=resolved,
             moneyness_pct=moneyness_pct,
@@ -1636,25 +1507,12 @@ def _compute_model_plan(
             refused_404=str(exc),
         )
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    code_sha = get_settings().code_sha
     response = ModelPlanResponse(
-        cboe_snapshot=_snapshot(store, CBOE_STRATEGY_DATASET, resolved),
-        vix_snapshot=_snapshot(store, "vix", resolved),
-        code_sha=get_settings().code_sha,
-        plan=plan,
+        cboe_snapshot=run.cboe_snapshot_id,
+        vix_snapshot=run.vix_snapshot_id,
+        code_sha=code_sha,
+        plan=run.plan,
     )
-    log_event(
-        logger,
-        "api.putlab.book_plan_model",
-        as_of=resolved,
-        cboe_snapshot=response.cboe_snapshot,
-        vix_snapshot=response.vix_snapshot,
-        code_sha=response.code_sha,
-        moneyness_pct=moneyness_pct,
-        vol_gap=plan.accuracy.vol_gap,
-        e0=e0,
-        monthly=monthly,
-        put_share=put_share,
-        horizon_years=horizon_years,
-        **_plan_outcome_fields(plan),
-    )
+    log_event(logger, "api.putlab.book_plan_model", **run.log_fields(code_sha=code_sha))
     return response

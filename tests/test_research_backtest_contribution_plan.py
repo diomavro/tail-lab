@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import BronzeSnapshot, DeltaLakeStore
 from tail_lab.research.backtest.contribution_plan import (
     BILL_SERIES,
     COMPARATOR_KEYS,
@@ -444,7 +444,9 @@ def test_compute_reads_cboe_point_in_time_and_works_without_rates(tmp_path: Path
     store = DeltaLakeStore(tmp_path)
     ingest = dt.date(2015, 12, 31)
     _seed(store, ingest)
-    r = compute_book_plan(store, PlanRequest("PPUT", 0.5, 1_000.0, 100.0, "spx", 5), as_of=ingest)
+    r = compute_book_plan(
+        store, PlanRequest("PPUT", 0.5, 1_000.0, 100.0, "spx", 5), as_of=ingest
+    ).plan
     assert r.window is not None
     assert {o.key: o.available for o in r.comparators}["bills"] is False
     with pytest.raises(OverlayDataMissing, match="no Cboe strategy indices"):
@@ -470,7 +472,9 @@ def test_compute_offers_bills_once_rates_are_in_the_lake(tmp_path: Path) -> None
             }
         ),
     )
-    r = compute_book_plan(store, PlanRequest("PPUT", 0.5, 1_000.0, 100.0, "bills", 5), as_of=ingest)
+    r = compute_book_plan(
+        store, PlanRequest("PPUT", 0.5, 1_000.0, 100.0, "bills", 5), as_of=ingest
+    ).plan
     assert {o.key: o.available for o in r.comparators}["bills"] is True
     assert r.window is not None
     assert r.window.comparator.irr == pytest.approx(0.03, abs=2e-4)
@@ -486,7 +490,7 @@ def test_compute_needs_spx(tmp_path: Path) -> None:
 
 def test_a_store_bug_is_not_reported_as_missing_data() -> None:
     class BrokenStore:
-        def read_bronze_as_of(self, dataset: str, as_of: dt.date) -> pd.DataFrame:
+        def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> object:
             raise KeyError("typo in the store")
 
     with pytest.raises(KeyError, match="typo"):
@@ -537,10 +541,10 @@ def test_a_rates_store_bug_is_not_reported_as_missing_rates(tmp_path: Path) -> N
     _seed(store, ingest)
 
     class RatesBug:
-        def read_bronze_as_of(self, dataset: str, as_of: dt.date) -> pd.DataFrame:
+        def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> BronzeSnapshot:
             if dataset == "rates":
                 raise KeyError("column vanished")
-            return store.read_bronze_as_of(dataset, as_of)
+            return store.read_bronze_snapshot_as_of(dataset, as_of)
 
     with pytest.raises(KeyError, match="column vanished"):
         compute_book_plan(
@@ -990,10 +994,10 @@ def test_the_overlay_and_the_plan_read_the_same_index_leg(
 
     monkeypatch.setattr(hedge_overlay, "run_hedge_overlay", spy_overlay)
     monkeypatch.setattr(contribution_plan, "run_book_plan", spy_plan)
-    overlay = hedge_overlay.compute_hedge_overlay(store, as_of=ingest)
+    overlay = hedge_overlay.compute_hedge_overlay(store, as_of=ingest).overlay
     plan = contribution_plan.compute_book_plan(
         store, PlanRequest("PPUT", 0.5, 1_000.0, 100.0, "spx", 5), as_of=ingest
-    )
+    ).plan
     assert len(seen) == 2
     pd.testing.assert_series_equal(seen[0], seen[1])
     assert overlay.dividend == plan.dividend

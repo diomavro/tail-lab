@@ -16,7 +16,7 @@ first trading day of each month, so from any such day a plan grows exactly
 like the full-history NAV does from that day. Each start is therefore a
 cash-flow-weighted read of one NAV path, never a re-simulation.
 
-**The index leg** is the lump-sum Book's own (:func:`~index_leg.build_index_leg`):
+**The index leg** is the lump-sum Book's own (:func:`~index_leg.index_leg_from`):
 SPY's measured total return, fee-adjusted, when ``tiingo_eod`` holds SPY, else
 SPX price plus a labelled assumed yield. The hedged arm, the S&P 500
 comparator and every per-leg row read it, so the 1993 clamp, the window-end
@@ -28,6 +28,15 @@ leg above), cash at 0%, 3-month
 T-bills from the point-in-time ``rates`` dataset, or another Cboe strategy
 index (each is a real-quote, dividends-reinvested NAV). ``LTV`` is a quoted
 level and bronze OHLCV is split-adjusted only, so neither is offered.
+
+**What it reads** (:func:`compute_book_plan`), each as of one date: the
+``cboe_strategy`` partition, ``rates`` (one read, shared by the T-bill
+comparator and the conservative leg) and SPY's ``tiingo_eod`` rows. The
+:class:`BookPlanRun` cites the Cboe and rates partitions by the id their
+own reads resolved -- the plan reads rates whatever its leg, so unlike the
+overlay's fallback it never looks a rates id up -- and ``tiingo_eod`` by
+the id ``index_history``'s rows are memoised under (with the same
+``dividends._read`` caveat as :mod:`~hedge_overlay`).
 """
 
 from __future__ import annotations
@@ -36,6 +45,7 @@ import datetime as dt
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 import numpy.typing as npt
@@ -44,7 +54,6 @@ from pydantic import BaseModel
 from scipy.optimize import brentq
 
 from tail_lab.contracts.cboe_strategy import STRATEGY_INDEX_CATALOGUE
-from tail_lab.contracts.rates import DATASET as RATES_DATASET
 from tail_lab.lake.store import LakeStore
 from tail_lab.research.backtest.hedge_overlay import (
     MIN_MARGIN,
@@ -52,6 +61,7 @@ from tail_lab.research.backtest.hedge_overlay import (
     Outcome,
     OverlayDataMissing,
     blend_nav,
+    leg_name,
     outcome,
     read_cboe_closes,
 )
@@ -62,13 +72,15 @@ from tail_lab.research.backtest.index_leg import (
     LegKey,
     assumed_leg,
     bill_rates_in_force,
-    build_index_leg,
     compound,
+    index_leg_from,
+    read_rates,
 )
 from tail_lab.research.backtest.index_replication import (
     DAYS_PER_YEAR,
     DEFAULT_DIVIDEND_YIELD,
 )
+from tail_lab.research.dividends import index_history
 
 #: Cboe indices offered as "something else": real-quote NAVs that are not a
 #: program being tested and not a price-only or quoted level.
@@ -584,7 +596,7 @@ def run_book_plan(
 ) -> BookPlanResult:
     """Every series is cut at ``as_of`` first; no read passes it.
 
-    ``leg`` is the index leg (:func:`~index_leg.build_index_leg`); without one
+    ``leg`` is the index leg (:func:`~index_leg.index_leg_from`); without one
     the flat-yield fallback is built on ``spx`` at ``dividend_yield``."""
     if request.program not in OVERLAY_PROGRAMS:
         raise ValueError(f"not a hedged S&P 500 program: {request.program}")
@@ -673,21 +685,101 @@ def run_book_plan(
     return BookPlanResult(**base, window=window, rolling=rolling, legs=legs, refusal=None)
 
 
-def compute_book_plan(store: LakeStore, request: PlanRequest, *, as_of: dt.date) -> BookPlanResult:
-    """Read the Cboe snapshot (and ``rates``, if any) point-in-time and run.
+class PlanOutcome(Protocol):
+    """What both plan results (this module's and ``model_plan``'s) log."""
+
+    @property
+    def dividend_yield(self) -> float | None: ...
+    @property
+    def refusal(self) -> str | None: ...
+    @property
+    def window(self) -> PlanWindow | None: ...
+    @property
+    def rolling(self) -> RollingSummary | None: ...
+
+
+def plan_outcome_fields(plan: PlanOutcome) -> dict[str, object]:
+    """The window and rolling fields both plan endpoints log."""
+    w, r = plan.window, plan.rolling
+    return {
+        # None in the Book's measured mode: log_event would drop the key.
+        "dividend_yield": "measured" if plan.dividend_yield is None else plan.dividend_yield,
+        "refusal": plan.refusal or "none",
+        "window": f"{w.start}..{w.end}" if w else "none",
+        "hedged_irr": w.hedged.irr if w else "none",
+        "comparator_irr": w.comparator.irr if w else "none",
+        "rolling_starts": r.n_starts if r else "none",
+        "share_ahead": r.share_ahead if r else "none",
+        "median_gap": r.median_gap if r else "none",
+    }
+
+
+@dataclass(frozen=True)
+class BookPlanRun:
+    """The contributions plan, the request it answers, and the partitions it
+    was read from: the ``cboe_strategy`` id from the closes' read, the
+    ``rates`` id from the one rates read (``None`` when there is none), and
+    the ``tiingo_eod`` id SPY's rows were read under (``None`` without a
+    snapshot)."""
+
+    plan: BookPlanResult
+    request: PlanRequest
+    cboe_snapshot_id: str
+    rates_snapshot_id: str | None
+    tiingo_snapshot_id: str | None
+
+    def log_fields(self, *, code_sha: str) -> dict[str, object]:
+        """The ``api.putlab.book_plan`` line's fields, in the order the route
+        logs them. ``code_sha`` is the deploy's, which ``research/`` cannot
+        read."""
+        plan, request = self.plan, self.request
+        return {
+            "as_of": plan.as_of,
+            "cboe_snapshot": self.cboe_snapshot_id,
+            "rates_snapshot": self.rates_snapshot_id or "none",
+            "tiingo_snapshot": self.tiingo_snapshot_id or "none",
+            "dividend_source": plan.dividend.source,
+            "code_sha": code_sha,
+            "program": request.program,
+            "hedge_ratio": request.hedge_ratio,
+            "e0": request.e0,
+            "monthly": request.monthly,
+            "comparator": request.comparator,
+            "horizon_years": request.horizon_years,
+            "start": request.start or "default",
+            **plan_outcome_fields(plan),
+            "window_outcome": plan.window.outcome if plan.window else "none",
+            "legs": ",".join(f"{leg_name(y.key)}:{y.share_ahead:.4f}" for y in plan.legs) or "none",
+        }
+
+
+def compute_book_plan(store: LakeStore, request: PlanRequest, *, as_of: dt.date) -> BookPlanRun:
+    """Read the Cboe snapshot, ``rates`` (if any) and SPY's ``tiingo_eod``
+    rows point-in-time as of ``as_of`` and run; a partition ingested after
+    ``as_of`` is never read.
 
     Raises :class:`OverlayDataMissing` with no Cboe snapshot or no SPX in it.
-    The index leg is :func:`~index_leg.build_index_leg`'s. A missing ``rates``
-    dataset disables the T-bill comparator and withholds the conservative
-    leg's row; a missing ``tiingo_eod`` falls back to the labelled assumed
-    yield.
+    The index leg is :func:`~index_leg.index_leg_from`'s, built on the same
+    ``rates`` read the T-bill comparator uses. A missing ``rates`` dataset
+    disables the T-bill comparator and withholds the conservative leg's row;
+    a missing ``tiingo_eod`` falls back to the labelled assumed yield.
     """
-    spx, cboe = read_cboe_closes(store, as_of)
-    try:
-        rates: pd.DataFrame | None = store.read_bronze_as_of(RATES_DATASET, as_of)
-    except KeyError:
-        raise
-    except LookupError:
-        rates = None
-    leg = build_index_leg(store, as_of, spx=spx)
-    return run_book_plan(spx, cboe, rates, request, as_of=as_of, leg=leg)
+    closes = read_cboe_closes(store, as_of)
+    rates = read_rates(store, as_of)
+    spy = index_history(store, as_of)
+    leg = index_leg_from(spy, closes.spx, rates, as_of=as_of)
+    plan = run_book_plan(
+        closes.spx,
+        closes.indices,
+        None if rates is None else rates.frame,
+        request,
+        as_of=as_of,
+        leg=leg,
+    )
+    return BookPlanRun(
+        plan=plan,
+        request=request,
+        cboe_snapshot_id=closes.snapshot_id,
+        rates_snapshot_id=None if rates is None else rates.snapshot_id,
+        tiingo_snapshot_id=None if spy is None else spy.snapshot_id,
+    )
