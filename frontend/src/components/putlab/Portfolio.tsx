@@ -1,13 +1,6 @@
 import { useState } from 'react'
-import {
-  ApiError,
-  fetchPortfolio,
-  fetchPutLabLeaderboard,
-  type PortfolioLeg,
-  type PortfolioResponse,
-  type UniverseMember,
-  type Verdict,
-} from '../../api/client'
+import { fetchPortfolio, type PortfolioLeg, type PortfolioResponse } from '../../api/book'
+import { ApiError, fetchPutLabLeaderboard, type UniverseMember, type Verdict } from '../../api/client'
 import { StatK } from '../../shared/StatK'
 import { Th } from './Th'
 import { EquityCurve } from './EquityCurve'

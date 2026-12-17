@@ -18,7 +18,6 @@ import type {
   DataQualityResponse,
   EquityPoint,
   MetricScreenComparison,
-  PortfolioResponse,
   PricePoint,
   PutBacktestCycle,
   PutBacktestResponse,
@@ -30,6 +29,7 @@ import type {
   VixStretchResponse,
   StrikePreview,
 } from '../../src/api/client'
+import type { PortfolioResponse } from '../../src/api/book'
 import type { SurfaceResponse } from '../../src/api/surface'
 
 export const NOTIONAL = 1000
