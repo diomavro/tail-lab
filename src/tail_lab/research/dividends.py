@@ -186,8 +186,10 @@ def dividend_lookup(store: LakeStore, symbol: str, as_of: dt.date) -> SymbolDivi
 
 @dataclass(frozen=True)
 class SymbolSessions:
-    """A symbol's ``tiingo_eod`` sessions plus the snapshot they came from
-    (``None`` when there was no snapshot)."""
+    """A symbol's ``tiingo_eod`` sessions plus the id of the snapshot they
+    are memoised under (``None`` when there was no snapshot). ``_read`` takes
+    that id and the frame from two resolutions, so an ingest between them can
+    leave the two apart (``AGENT_TODO.md``)."""
 
     #: ``None`` when there is no snapshot or it lacks the symbol.
     dates: pd.DatetimeIndex | None
@@ -197,8 +199,9 @@ class SymbolSessions:
 def session_dates(store: LakeStore, symbol: str, as_of: dt.date) -> SymbolSessions:
     """The sessions ``symbol`` has a ``tiingo_eod`` row for in the snapshot
     known on ``as_of``, read from the memoised snapshot (never re-read per
-    symbol), and that snapshot's id -- from the same lookup, so a caller
-    citing it needs no second one."""
+    symbol), and the id that snapshot is memoised under -- returned with
+    it, so a caller citing it needs no second lookup. (``_read`` itself
+    resolves the id and the frame separately; see ``SymbolSessions``.)"""
     found = _read(store, as_of)
     if found is None:
         return SymbolSessions(None, None)

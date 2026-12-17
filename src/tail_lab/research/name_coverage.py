@@ -16,10 +16,14 @@ Point-in-time: every read is an as-of read on the one date given -- OHLCV
 through ``load_ohlcv_prices_cited`` (the closes ``load_ohlcv_series`` reads),
 Tiingo through the memoised ``tiingo_eod`` snapshot (``research/dividends.py``),
 VIX through ``load_vix_close_cited`` -- so a partition ingested after ``as_of``
-is never counted. Each read returns the id of the partition it read, from the
-same resolution, and the result names them (:attr:`NameCoverage.snapshot_ids`):
-no id comes from a second lookup, which could resolve to a partition ingested
-since and would cost another Delta-log open. The route logs the ids but does
+is never counted. The result names the partitions it read
+(:attr:`NameCoverage.snapshot_ids`). The OHLCV and VIX reads return the id of
+the partition they read from the same resolution, so no id comes from a second
+lookup that could resolve to a partition ingested since. Tiingo's id is the one
+``research/dividends.py`` memoises its snapshot under; that module takes the id
+and the frame from two resolutions, so an ingest landing between them can
+leave the two apart (``AGENT_TODO.md``, "``dividends._read`` can cite one
+partition and store another"). The route logs the ids but does
 not serve them: the response shape predates them (``docs/adr/0037`` Decision 5).
 """
 
