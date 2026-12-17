@@ -33,9 +33,9 @@ assumptions as much as to the numbers they produce.
 4. **The dividend yield is a continuous trailing estimate.** ``q`` defaults
    to zero here; the backtest, ranking, sweep, portfolio, metric screen, roll
    schedule and Surface pass the name's measured yield
-   (``research/dividends.py``, from Tiingo's paid dividends, since 2026-10). The Book (``hedge_overlay``, ``contribution_plan``,
-   ``model_plan``), ``index_replication`` and ``skew`` still pass the flat
-   ``DEFAULT_DIVIDEND_YIELD`` (1.9%).
+   (``research/dividends.py``, from Tiingo's paid dividends, since 2026-10).
+   ``model_plan`` (the only Book caller of this pricer), ``index_replication``
+   and ``skew`` still pass the flat ``DEFAULT_DIVIDEND_YIELD`` (1.9%).
    Before that the roll backtest priced every name at ``q = 0``, and the delta
    error against the exchange's own ordered itself by yield (HYG 0.197, TLT
    0.060 in September 2026). ``make greeks-check`` on the 2026-10-08 session,
