@@ -154,8 +154,10 @@ def test_the_memo_stays_bounded(tmp_path: Path) -> None:
 def test_a_new_store_object_for_the_same_lake_hits_the_memo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Production builds a fresh DeltaLakeStore per request (config.get_lake_store):
-    # the memo must still hit, or every request rebuilds every symbol's yields.
+    # The API holds one store per process (api/deps.get_lake_store), but other
+    # callers (scripts, a CLI run, a store rebuilt after a cache_clear) build
+    # their own. The memo is keyed on the lake's location and snapshot, not on
+    # the object, so it must still hit, or each of them rebuilds every yield.
     _clear_memo()
     seed_tiingo_eod(DeltaLakeStore(tmp_path), ["hyg"], DAY)
     reads = 0

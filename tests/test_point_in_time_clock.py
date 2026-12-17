@@ -8,12 +8,16 @@ from ``dt.datetime.now(dt.UTC).date()``, the API from its one clock,
 ``api/deps.get_now``, through ``AsOfDep`` (``docs/adr/0037``). This test pins
 that choice directly: it swaps in a fake clock, under a simulated local
 timezone that is a full calendar day behind UTC, and proves both defaults
-still resolve to the *UTC* date and therefore agree with each other. If
-either call site ever regresses back to a local-tz-sensitive default
-(``dt.date.today()`` or ``dt.datetime.now()`` with no ``tz``), this test
-fails. So does an API route that reads the wall clock past ``get_now``: the
-lake holds a later partition that only a date other than the fake clock's
-can see.
+still resolve to the *UTC* date and therefore agree with each other.
+
+What fails this test: ``ingest_vix`` regressing to a local-tz default
+(``dt.date.today()`` or ``dt.datetime.now()`` with no ``tz``), and an API
+as-of resolution that ignores ``get_now`` -- a ``dt.date.today()``, or a
+route reading the wall clock itself -- since the lake holds a later partition
+that only a date other than the fake clock's can see. ``get_now`` itself is
+overridden here, so a naive ``get_now`` does not fail this test; that it
+returns aware UTC is pinned by
+``tests/test_api_deps.py::test_the_clock_is_utc_and_aware``.
 """
 
 from __future__ import annotations
