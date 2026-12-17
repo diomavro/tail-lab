@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { SurfaceResponse } from '../src/api/client'
+import type { SurfaceResponse } from '../src/api/surface'
 import { mockPutLabApi } from './fixtures/mock-api'
 import { SURFACE_FITTED, SURFACE_REFUSED } from './fixtures/putlab'
 

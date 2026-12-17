@@ -8,8 +8,6 @@ import {
   fetchPutLabLeaderboard,
   fetchRegimes,
   fetchRegimeVerdict,
-  fetchSurface,
-  fetchVolSurface,
   fetchSweep,
   fetchUniverse,
   fetchVixStretch,
@@ -21,12 +19,11 @@ import {
   type PutLabLeaderboardResponse,
   type RegimeTimelineView,
   type RegimeVerdictResponse,
-  type SurfaceResponse,
-  type VolSurfaceResponse,
   type SweepResponse,
   type UniverseMember,
   type VixStretchResponse,
 } from '../api/client'
+import { fetchSurface, fetchVolSurface, type SurfaceResponse, type VolSurfaceResponse } from '../api/surface'
 import { ApiError } from '../api/http'
 import {
   PUTLAB_DEFAULT_CONTROLS,

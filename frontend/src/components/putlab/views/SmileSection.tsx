@@ -3,7 +3,7 @@
 // as its refusal in words -- never a blank or a zero, which would pass for a
 // measurement.
 import type { ReactNode } from 'react'
-import type { SmileSlice, SviParams, VolSurfaceResponse } from '../../../api/client'
+import type { SmileSlice, SviParams, VolSurfaceResponse } from '../../../api/surface'
 import { dots, poly, tickText, type Label, type Pt } from '../../../shared/chart'
 import { ChartLabels } from '../../../shared/ChartLabels'
 import type { ResourceState } from '../../../shared/resourceState'

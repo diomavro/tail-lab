@@ -6,7 +6,7 @@ import type {
   SurfaceRealised,
   SurfaceResponse,
   SurfaceRung,
-} from '../../../api/client'
+} from '../../../api/surface'
 import { dots, logTicks, poly, tickText, type Label, type Pt } from '../../../shared/chart'
 import { ChartLabels } from '../../../shared/ChartLabels'
 import { fmtFixed } from '../format'
