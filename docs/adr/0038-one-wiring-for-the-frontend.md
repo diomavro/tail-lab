@@ -167,13 +167,22 @@ The wiring around them was never shared, so each panel re-does it:
      - It returns `loading`, `ready`, `absent` or `error`. The latest request
        wins, and every state carries the key it belongs to, so a consumer
        never re-checks a name by hand.
+     - **During a key change it does what `useCachedResource` does today**
+       (`PutLab.tsx:201-202`): the previous key's data stays `ready`, marked
+       `stale: true` and still carrying its own key, for the debounce; then the
+       state is `loading` until the new request settles. `health.spec.ts:111-114`
+       describes exactly that sequence. A no-flash variant (stale data until the
+       new data lands) would be a visible change, and is not part of this ADR.
      - **No settled request leaves it `loading`:** B1's failure mode is a
        state the hook cannot reach, and a Vitest case pins it.
    - **What counts as absent.** A 404 is `absent`; any other failure is
      `error`. A resource may also declare 422 absent (`absentOn: [404, 422]`),
-     which keeps today's wording for the reads that rely on it
-     (`NameSignals`, `NameCoverage`, `MarksChart`). Both states carry the
-     server's `message`.
+     which keeps `useRead`'s mapping for `NameSignals` and `NameCoverage`.
+     Both states carry the HTTP `status` and the server's `message`, so a
+     component that words each status itself keeps its wording:
+     `MarksChart.tsx:145-152` writes one sentence for a 404 and another for a
+     422, both as an error (`e2e/marks.spec.ts:55` pins the 404 one, under
+     `role="alert"`), and its batch keeps both.
    - **A failed read is retried when its key comes back.** Today a key goes
      `null` when its tab is hidden, and a fresh key retries a failed read
      (`e2e/ranking.spec.ts:1320`, "the signal-test line never follows the
@@ -183,8 +192,17 @@ The wiring around them was never shared, so each panel re-does it:
      the tab must not abort it (Decision 4), or a Bake-off run started before a
      tab switch would come back empty.
    - `useCachedResource`, `useRead`, the ten shell `Map`s, `PREVIEWS` and the
-     hand-written fetch effects all move onto these hooks, each in its own
-     surface's batch.
+     hand-written fetch effects all move onto these hooks, in the batches
+     §Rollout names.
+   - **`ResourceState`, the state type the shell passes to views as props,
+     moves to `shared/` in batch 2,** so a moved surface (Regime, Surface,
+     Bake-off) can import it without importing `shell/`. Two shell reads feed
+     two tabs each: `ACCURACY_CACHE` (the Workspace's accuracy panel and the
+     Regime tab) and `SIGNAL_STRIP_CACHE` (the Workspace strip and the
+     Bake-off headline). They stay on `useCachedResource` until batch 11, when
+     the last Workspace consumer has moved; batch 11 moves them and every
+     other remaining shell read onto `useResource`, and deletes both
+     `useCachedResource` and `ResourceState`.
 
 3. **A folder per surface, and an enforced import graph.** The target layout:
 
@@ -208,7 +226,11 @@ The wiring around them was never shared, so each panel re-does it:
      Renaming those tabs is ADR 0021's queue, not this ADR's.
    - **The import graph,** enforced by `src/architecture.test.ts` under
      Vitest. It reads the source with node's `fs`, so it needs no DOM:
-     1. `fetch(` appears only in `api/http.ts`.
+     1. A call to the global `fetch` (the pattern `(?<![\w.])fetch\(`)
+        appears only in `api/http.ts`. The lookbehind lets a property or
+        parameter named `fetch`, such as `defineResource({ fetch })` or
+        `x.fetch(…)`, through. A method written in shorthand (`fetch(signal)
+        { … }`) would still match, so resources write `fetch: (signal) => …`.
      2. `api/` imports nothing outside `api/`.
      3. A surface folder imports `api/`, `shared/` and `content/`, and never
         another surface folder or `shell/`. Only `shell/` imports surface
@@ -216,6 +238,12 @@ The wiring around them was never shared, so each panel re-does it:
      4. `shared/` imports no surface folder and not `shell/`.
      5. A `.tsx` file imports only types from `api/`. Its reads go through a
         resource or action defined in a `.ts` file.
+   - **Its own tsconfig.** `tsconfig.app.json` sets `"types": ["vite/client"]`
+     and includes all of `src`, so a test file that imports `node:fs` would
+     not typecheck there. Batch 1 excludes `src/**/*.test.ts` from
+     `tsconfig.app.json` and adds a `tsconfig.test.json` (types `node` and
+     `vitest`) to the references in `tsconfig.json`, beside the existing
+     `tsconfig.node.json` and `tsconfig.e2e.json`.
    - **Where today's crossings go.** `NameCoverage` (Workspace) draws with the
      Marks tab's `MarksChart`. A batch resolves a crossing either by moving the
      shared piece to `shared/` or by having `shell/` compose the two. It is
@@ -231,9 +259,20 @@ The wiring around them was never shared, so each panel re-does it:
    - **Pure logic leaves `.tsx` when its file moves**, as `rankOrder.ts`,
      `rail.ts` and `signalWording.ts` already did. For example `sviVol`
      (`SmileSection.tsx:24`) and `regimeOn` (`StrikeBuild.tsx:44`) become
-     plain `.ts` modules with Vitest cases. The local formatters go the same
-     way: 9 `pct`s, 3 `pp`s, 3 `num`s and 2 `bp`s become `shared/format.ts`'s,
-     each in the batch that moves its file.
+     plain `.ts` modules with Vitest cases.
+   - **The local formatters fold only where the text cannot change.** There
+     are 9 `pct`s, 3 `pp`s, 3 `num`s and 2 `bp`s. Only two groups have
+     identical bodies: the `pct` in `OverlayView.tsx:49`, `LumpBook.tsx:22`
+     and `planFormat.ts:7`, and the `num` in `RankingStrip.tsx:67` and
+     `PitchView.tsx:49`. The rest differ in scale (×100 or not), sign (`+`
+     or none), minus (U+2212 or ASCII), suffix (`pp` or `pp/yr`, `bp/yr`),
+     precision or null handling, and the e2e suite pins their output. An
+     identical group becomes one function in `shared/format.ts`; every other
+     variant stays as it is, or moves there under a name of its own. A change
+     to any rendered figure is a behaviour change, named in its PR with the
+     assertions it moves. The folding is batch 12's, after `format.ts` has
+     reached `shared/` (batch 3); until then a moved file keeps its local
+     formatters.
 
 4. **The shell keeps visited tabs mounted, with `<Activity>`** (Dio,
    2026-12-16). `react` 19.2.8 exports `Activity`.
@@ -256,27 +295,13 @@ The wiring around them was never shared, so each panel re-does it:
      ADR 0028 stand. `ParamRail` keeps its `key={tab}` remount.
    - The lifted `rankSort` (`PutLab.tsx:276-279`) stays where it is. It is
      correct either way, and moving it back would be churn.
-   - Each tab has its own `role="tabpanel"` element with the id `TabNav`'s
-     `aria-controls` already names (`panel-<id>`, `TabNav.tsx:93`).
+   - Each tab has its own `role="tabpanel"` element, inside its `<Activity>`
+     boundary, with the id `TabNav`'s `aria-controls` already names
+     (`panel-<id>`, `TabNav.tsx:93`). A hidden panel is `display: none`, so
+     `getByRole('tabpanel')`, which skips hidden elements, finds only the open
+     one. The e2e rule follows from that (batch 2).
 
-5. **The types are checked against the server, not generated.**
-   `docs/STANDARDS.md` §d chose hand-mirrored types, with a field-level drift
-   check as the future addition. This ADR adds that check:
-   - A committed extract of the OpenAPI schemas the frontend reads keeps
-     names, types, nullability, enums and `required`, and drops descriptions,
-     so a docstring edit does not churn it.
-   - A pytest pins the extract to `app.openapi()`. It reads the app and
-     changes nothing under `src/tail_lab/`.
-   - A Vitest test compares the `api/` types with the extract through the
-     TypeScript compiler API (`typescript` is already a devDependency). It
-     fails on a field whose type, nullability or enum differs, and on a
-     TypeScript field the server lacks. A server field the UI never declares
-     is allowed.
-   - Each CI job checks its own side against the one committed file, so
-     neither job needs the other's runtime. The first run records whatever
-     drift exists today: the batch fixes it or lists it in the PR.
-
-6. **CI runs what the frontend can already prove.** `ci.yml`'s `e2e` job gains
+5. **CI runs what the frontend can already prove.** `ci.yml`'s `e2e` job gains
    `npm test` (Vitest) and `npm run lint`, ahead of `build`. `.oxlintrc.json`
    turns on `react/exhaustive-deps` and `typescript/no-explicit-any`, which
    report 0 findings today, so the three existing `eslint-disable` comments
@@ -285,9 +310,8 @@ The wiring around them was never shared, so each panel re-does it:
 ### Left alone, on purpose
 
 - **No runtime validation of responses** (no zod, no hand-written decoders).
-  The drift check proves the types match the server's schema at build time,
-  and a decoder for each interface would roughly double the client's size for
-  no extra guarantee in a single-backend app.
+  A decoder for each interface would roughly double the client's size, in an
+  app with one backend.
 - **No data-fetching or state library.** A dozen keyed reads and two button
   runs do not need TanStack Query, whose defaults (refetch on focus, stale
   time) would have to be switched off to match "bronze is immutable for an
@@ -303,6 +327,11 @@ The wiring around them was never shared, so each panel re-does it:
 - **The prefetch** (`PutLab.tsx:469-496`) moves with the shell, unchanged. At
   the default controls it warms 6 combos, each a backtest and a verdict read.
   Changing it needs a measurement first.
+- **Not now: a drift check of the types against the server's OpenAPI.**
+  STANDARDS §d names it as a future addition, but two things it needs are
+  unspecified: how a TypeScript interface maps to its schema name, and what
+  today's drift list is (the audit's was not kept). It needs its own
+  decision.
 - **Accessibility fixes** are not decided here. A batch may fold one in for a
   file it moves, and says so in its PR.
 
@@ -315,10 +344,13 @@ The wiring around them was never shared, so each panel re-does it:
   client-side date to a request or to a cache key.
 - **Caches live in memory, for one page session.** The only thing persisted
   today is the sheet (`localStorage`, `PutLab.tsx:263-295`). No batch
-  persists a response (`localStorage`, `sessionStorage`, IndexedDB): a persisted
-  read would show the previous day's answer as today's after the 21:30 UTC
-  sweep. A page left open across the sweep still shows its earlier reads
-  until reload. That is today's behaviour, and this ADR does not change it.
+  persists a response (`localStorage`, `sessionStorage`, IndexedDB). A
+  persisted read would show an earlier day's answer as today's once the
+  server's UTC date moves on, or once a new bronze partition lands (the
+  weekday chain sweep is scheduled for 21:30 UTC, with a 05:00 UTC catch-up,
+  `daily-chain-snapshot.yml:26`, `:40`). A page left open across either still
+  shows its earlier reads until reload. That is today's behaviour, and this
+  ADR does not change it.
 - **A key holds exactly its read's real dependencies.** This is
   `ARCHITECTURE.md`'s existing rule. Moving a read onto `useResource` keeps
   its key's fields verbatim.
@@ -340,8 +372,8 @@ rule that guarded-path changes "need a human-merged PR". Dio granted it on
 covers ADR 0038's batches only; ADR 0022 is otherwise unchanged.
 
 **None is work for the weekly cleanup agent.** Its rule is that `tests/` pass
-unchanged (ADR 0023), and batches 1, 2, 3, 5, 7 and 11 change a backend test
-that reads a frontend path. The others are steps of this sequence, not
+unchanged (ADR 0023), and batches 1, 2, 3, 5, 7, 9 and 11 change a backend
+test that reads a frontend path. The others are steps of this sequence, not
 cleanup.
 
 **Guarded paths.** A path is guarded when it matches `automerge.yml`'s
@@ -366,6 +398,11 @@ likeliest conflict.
 behaviour change that requires it. An assertion changed for any other reason
 is a weakened test.
 
+**`CLAUDE.md` changes with the code.** Its "partly aspirational" bullet for
+`frontend/src/` says which folders exist; every batch that creates or empties
+one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
+(`CLAUDE.md` is not on the guarded list above.)
+
 0. **This ADR,** with the matching `ARCHITECTURE.md` and `CLAUDE.md`
    corrections. Guarded (`docs/adr/`, `ARCHITECTURE.md`).
 1. **Pilot: the Book, with the tooling.** No open PR touches the Book. It owns
@@ -374,7 +411,9 @@ is a weakened test.
    - **Tooling:**
      - Vitest (`vitest` 5.x accepts `vite` 8 as a peer), `npm test`;
      - `src/architecture.test.ts`;
-     - Decision 6's CI steps and lint rules.
+     - Decision 5's CI steps and lint rules;
+     - `tsconfig.test.json`, and `src/**/*.test.ts` excluded from
+       `tsconfig.app.json` (Decision 3).
    - **`api/http.ts`, and `api/book.ts`** with the hedge-overlay, book-plan
      and model-plan fetchers and their types, cut from `client.ts:1255-1559`.
      The rest of `client.ts` waits for batch 3, so this batch edits no line
@@ -382,17 +421,17 @@ is a weakened test.
      `client.ts` imports and re-exports it, so there is one class and every
      existing `instanceof ApiError` still holds.
    - **The hooks:** `shared/resource.ts`, `shared/useResource.ts` and
-     `shared/useAction.ts`, with node tests.
+     `shared/useAction.ts`, with node tests. This batch creates `shared/`.
    - **The Book moves to `book/`** (`OverlayView`, `BookPlan`, `BookPlanBar`,
      `LumpBook`, `HoldSize`, `ModelPlan`, `PlanVerdict`, `planFormat`), and
      its three fetch effects move onto `useResource`.
-   - **B4:** `SmileSection`'s `num` uses `fmtFixed`, with a Vitest case for
-     the minus. `e2e/smile.spec.ts:41` changes to `−0.0329`.
    - **Tests that change:**
      - `tests/test_frontend_explained_headers.py` widens its root from
        `components/putlab` to `frontend/src`, because this batch is the
-       first to move a `.tsx` out of the old tree. Its named paths follow, and
-       a bare `<th>` planted in a moved file must turn it red;
+       first to move a `.tsx` out of the old tree. Its named paths follow
+       (`WRAPPERS`, the three names at `:91`, the `Th.tsx`/`StatK.tsx` reads
+       at `:100-101`, the `BakeOff.tsx` reads at `:131-139`), and a bare
+       `<th>` planted in a moved file must turn it red;
      - `tests/test_research_backtest_index_leg.py:613` (`planFormat.ts`'s
        path);
      - the type imports in `e2e/book.spec.ts`, `e2e/book-plan.spec.ts`,
@@ -402,17 +441,22 @@ is a weakened test.
 2. **The shell, `<Activity>` and B1.**
    - `PutLab.tsx` becomes `shell/`: layout measurement, sheet, a pure dateline
      function with Vitest cases, the market-wide reads and the tab host.
+     `TabNav.tsx`, `tabs.ts`, `rail.ts`, `ParamRail.tsx` and `putlab.css`
+     move with it. `WorkspaceView` stays in `components/putlab/views/` until
+     batch 11 (it imports `RankingStrip`, #212's file); the shell imports it
+     under the migration clause.
    - The market-wide reads move onto `useResource`. A failed regimes read
      shows an error on the Regime tab, and an empty history says so, instead
      of "Loading" (B1). The universe keeps the rail's built-in fallback.
    - `<Activity>` lands (Decision 4), fixing B3. `TabId` moves to `shell/`.
    - `useCachedResource` and the ten cached reads move into `shell/` verbatim.
-     Each read moves onto `useResource` in its surface's batch, and the hook is
-     deleted with its last read.
+     `ResourceState` moves to `shared/` (Decision 2). The Surface and Smile
+     reads move onto `useResource` in batch 5; all the others, the two shared
+     ones included, in batch 11.
    - **This batch edits no file an open PR edits.** `RankingStrip.tsx` (#212)
      and `BakeOff.tsx` (#214) import `ResourceState` from `./PutLab`, so
-     `components/putlab/PutLab.tsx` shrinks to a re-export of that one type.
-     It goes in batch 3.
+     `components/putlab/PutLab.tsx` shrinks to a re-export of that type from
+     `shared/`. The re-export goes in batch 3.
    - `FeedbackPanel.tsx`, the footer's feedback form, moves to `shell/`, its
      submit onto `useAction`.
    - The shared leaves that no file in an open PR imports move to `shared/`:
@@ -423,25 +467,43 @@ is a weakened test.
    - **Tests that change:**
      - `tests/test_frontend_signal_wording_parity.py:18` (`preregistered.ts`'s
        path);
-     - `test_frontend_explained_headers.py`'s `WRAPPERS` (`StatK.tsx`).
+     - `test_frontend_explained_headers.py`'s `WRAPPERS` and
+       `test_the_wrappers_carry_the_concept_button` (`StatK.tsx`).
    - **New e2e, in a new spec file:** the Portfolio's, the Bake-off's and the
      Book's state survive a round trip, and the Regime tab reports a failed
      read. (`e2e/bakeoff.spec.ts` is #214's file.)
-   - **Specs that visit more than one tab** must pass. CSS, text and test-id
-     locators also match elements under a hidden `<Activity>`, because they
-     are `display: none`, not removed, and the opening tab stays in the page
-     once the reader leaves it. Those specs: `chrome`, `rail`, `ranking`,
-     `pitch`, `hold`, `health`, `explained`, `strike-rule`, `book-plan` and
-     `smoke-live`.
-   - Guarded: `ARCHITECTURE.md`.
-3. **The `api/` split, B2 everywhere, and the drift check.** Waits for #212
-   and #214 to land or close.
+   - **Every spec that clicks a tab now has two tabs mounted,** because the
+     opening Workspace stays in the page, hidden, once another tab is clicked. CSS,
+     text and test-id locators still match elements under a hidden
+     `<Activity>`: they are `display: none`, not removed. That is 21 of the 27
+     specs: `accounting`, `bakeoff`, `book-plan`, `book`, `chrome`,
+     `explained`, `glossary`, `health`, `hold`, `marks`, `pitch`,
+     `portfolio`, `price-build`, `rail`, `ranking`, `regime`, `shell`,
+     `smile`, `smoke-live`, `strike-rule` and `surface`.
+     - **The rule: a locator for tab content goes through the open tab's
+       panel,** a shared e2e helper over `page.getByRole('tabpanel')`, never
+       through `page` directly. Chrome outside the panels (masthead,
+       dateline, tab list, rail, footer) is still found on `page`.
+     - **Known breaks:** `data-testid="accounting"` is on the Workspace's
+       `StandaloneNote` (`StandaloneNote.tsx:6`, rendered at
+       `WorkspaceView.tsx:86`), the Portfolio's and the Bake-off's, and on the
+       Book's `OverlayView.tsx:94`, `BookPlan.tsx:74` and `ModelPlan.tsx:46`.
+       So `e2e/accounting.spec.ts:15-16` (`toHaveCount(1)` after clicking
+       Portfolio or Bake-off), `:28-32` and `e2e/book.spec.ts:84` match the
+       hidden Workspace's note too. Each is scoped through the panel.
+     - The batch runs the whole suite and lists every other assertion the
+       rule rescopes. **If one is in `bakeoff.spec.ts`, `ranking.spec.ts` or
+       `strike-rule.spec.ts` (#212's and #214's files), the batch waits for
+       that PR.**
+   - Guarded: `ARCHITECTURE.md` (its frontend section, including the e2e
+     rule above).
+3. **The `api/` split, and B2 everywhere.** Waits for #212 and #214 to land
+   or close.
    - Every remaining fetcher moves onto `http.ts` in its router's module, and
      `client.ts` is deleted.
    - The shared leaves batch 2 left behind (`Th`, `ConceptInfo`,
      `signalWording`, `StandaloneNote`, `types.ts`, `format.ts`) move to
      `shared/`, and the `PutLab.tsx` re-export goes.
-   - Decision 5's extract, pytest and Vitest drift test.
    - **Assertions that pin the status-only text** move to the served
      `detail` (the mock answers `{"detail":"boom"}`):
      - `e2e/ranking.spec.ts:951`, `:1310`;
@@ -453,27 +515,35 @@ is a weakened test.
      - `e2e/pitch.spec.ts:3` and `e2e/ranking.spec.ts:6` (`format.ts`);
      - `tests/test_frontend_signal_wording_parity.py:16`, `:17`;
      - `tests/test_api_putlab.py:525`, `:550` (`types.ts`);
-     - `test_frontend_explained_headers.py`'s `WRAPPERS` (`Th.tsx`);
+     - `test_frontend_explained_headers.py`'s `WRAPPERS` and
+       `test_the_wrappers_carry_the_concept_button` (`Th.tsx`);
      - the comment at `e2e/ranking.spec.ts:484` ("A tab round trip unmounts
        the Workspace"), false since batch 2; its test stays.
    - It may be two PRs, the shared moves first, if one is too large to
      review.
-   - `docs/STANDARDS.md` §c and §d name `api/` in place of `types.ts` and
-     describe the drift check as built. The pytest needs no CI change: CI's
-     `backend` job already runs everything under `tests/`.
+   - `docs/STANDARDS.md` §c (`:122-123`) and §d (`:140-141`) name `api/` in
+     place of `frontend/src/types.ts`, and say the models are mirrored from
+     wherever the backend defines them, not only from `contracts/`. §d's
+     drift check stays a future addition.
    - Guarded: `docs/STANDARDS.md`, `ARCHITECTURE.md`.
 
 **Batches 4 to 11 are one PR per surface.** Each moves its files to its
-folder, its reads onto `useResource` or `useAction`, its local formatters onto
-`shared/format.ts`, and its pure logic into `.ts` with Vitest cases. They
-follow batch 2, which creates `shared/` and `shell/`. None touches a guarded
-path: batch 1 words `ARCHITECTURE.md` to stay true as they land. Batches 4 to 8
-touch no file in an open agent PR, so their order is free, and they may land
-before or after batch 3:
+folder, its own reads onto `useResource` or `useAction`, and its pure logic
+into `.ts` with Vitest cases. A moved file keeps its local formatters until
+batch 12 (Decision 3). They follow batch 2, which creates `shell/` and moves
+`ResourceState` to `shared/`. None touches a guarded path: batch 1 words
+`ARCHITECTURE.md` to stay true as they land. Batches 4 to 8 touch no file in an
+open agent PR, so their order is free, and they may land before or after
+batch 3:
 
-4. **`marks/`:** `MarksView`, `MarksChart`.
+4. **`marks/`:** `MarksView`, `MarksChart`, `marksShared.ts`. Every
+   non-ready state carries `status`, so `MarksChart`'s 404 and 422 sentences
+   stay as they are (`e2e/marks.spec.ts:55`).
 5. **`surface/`:** `SurfaceView`, `SmileSection`, and the Surface and Smile
-   reads. `test_frontend_explained_headers.py` names `views/SurfaceView.tsx`.
+   reads onto `useResource`. `test_frontend_explained_headers.py` names
+   `views/SurfaceView.tsx`. **B4:** `SmileSection`'s `num` prints a true
+   minus through `fmtFixed` (keeping its `—` for null), with a Vitest case;
+   `e2e/smile.spec.ts:41` changes to `−0.0329`.
 6. **`regime/`:** `RegimeView`.
 7. **`pitch/`, with `glossary/`:** neither tab makes a read, so the Glossary
    rides along rather than costing a PR of its own.
@@ -486,19 +556,28 @@ The last three wait for open PRs:
 9. **`bake-off/`,** after #214: `BakeOff`, `BakeOffView`, `SignalTest`,
    `BeyondVol`, onto `useAction`. `errorText` shows `message`, so
    `e2e/bakeoff.spec.ts:543` and `:761` change.
+   `test_frontend_explained_headers.py`'s
+   `test_a_regression_in_a_converted_file_is_caught` reads `BakeOff.tsx`
+   (`:131-139`), so its path follows.
 10. **`screen/`,** after #212: `RankingStrip`, `BestReturnTable`, `rankOrder`
     and `rankShade`.
 11. **`tape/`,** after #212: the rest of the Workspace's panels (including
     `MemoryTeaser`), `StrikeBuild`'s `PREVIEWS` onto a resource, and
     `NameSignals` and `NameCoverage` off `useRead`. `useRead.ts` is deleted,
     and the `NameCoverage`/`MarksChart` crossing is resolved (Decision 3).
+    `WorkspaceView` becomes the shell's composition of `screen/` and `tape/`.
+    Every remaining shell read, `ACCURACY_CACHE` and `SIGNAL_STRIP_CACHE`
+    included, moves onto `useResource`, and `useCachedResource` and
+    `ResourceState` are deleted (Decision 2).
     `test_frontend_explained_headers.py` names `Ledger.tsx`.
 
 And then:
 
-12. **Last:** `components/` is gone, so `architecture.test.ts` drops its
-    migration clause. `ARCHITECTURE.md`'s frontend section is rewritten to the
-    end state. Guarded: `ARCHITECTURE.md`.
+12. **Last:** the local formatters fold into `shared/format.ts` where their
+    output is identical (Decision 3). `components/` is gone, so
+    `architecture.test.ts` drops its migration clause. `ARCHITECTURE.md`'s
+    frontend section is rewritten to the end state. Guarded:
+    `ARCHITECTURE.md`.
 
 **While these batches land, no new read, cache or status union is added the
 old way.** Until batch 1 lands, a new read follows `ARCHITECTURE.md`'s "New
@@ -516,11 +595,10 @@ action on `useAction`, in its surface's folder if that folder exists.
   Book plan survive a look at another tab (B3), at the cost of keeping each
   visited tab's DOM in the page.
 - **The boundaries are tested, not remembered.** `architecture.test.ts`
-  enforces the import graph, the drift test the types, and CI starts running
-  oxlint.
+  enforces the import graph, and CI starts running oxlint and Vitest.
 - **The cost is review time and test churn.** Thirteen PRs (batches 0 to 12;
-  the Glossary rides with the Pitch). Six change a backend test that reads a
-  frontend path, so none can be the cleanup agent's. Each is
+  the Glossary rides with the Pitch). Seven change a backend test that reads
+  a frontend path, so none can be the cleanup agent's. Each is
   adversarially reviewed before its push. That review is the only reader the
   surface batches get, because they auto-merge on green. Batches 0, 1, 2, 3
   and 12 are guarded and are merged by the session after review.
@@ -531,9 +609,8 @@ action on `useAction`, in its surface's folder if that folder exists.
   would own the Portfolio's legs, the Bake-off's runs and the Book's inputs,
   the opposite of splitting it. `<Activity>` keeps each tab's state where it
   is declared.
-- **Generating the types (`openapi-typescript`).** It is a new dependency, it
-  reverses STANDARDS §d's hand-mirroring choice, and the drift check gives
-  the same guarantee for the fields the UI declares.
+- **Generating the types (`openapi-typescript`).** It is a new dependency, and
+  it reverses STANDARDS §d's hand-mirroring choice.
 - **`node --test` instead of Vitest.** It runs `format.ts` and `chart.ts`
   today. It cannot resolve an import without its `.ts` extension, though
   (`rail.ts` imports `./types`), so every tested module's imports would
