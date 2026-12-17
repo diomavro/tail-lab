@@ -23,8 +23,8 @@ bid at all. A put with no bid cannot be exited and its mid is arithmetic on a
 number nobody is offering.
 
 **Pure, like the builder it complements**: the chain arrives as a frame, so the
-lake read stays at the API layer and every case here is testable without a
-store. Coverage is partial by design -- ``DEFAULT_SNAPSHOT_SYMBOLS`` collects a
+lake read stays in ``roll_schedule_reads.compute_marked_schedule`` and every
+case here is testable without a store. Coverage is partial by design -- ``DEFAULT_SNAPSHOT_SYMBOLS`` collects a
 subset of the screened names -- so an unquoted leg reports *why* in
 ``quote_status`` rather than silently looking like a quoted one.
 """
