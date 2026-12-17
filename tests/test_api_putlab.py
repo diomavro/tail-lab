@@ -1119,7 +1119,7 @@ def _counted(monkeypatch: pytest.MonkeyPatch, name: str) -> list[int]:
     calls: list[int] = []
     real = getattr(putlab_routes, name)
 
-    def counted(*args: Any, **kwargs: Any) -> Any:
+    def counted(*args: object, **kwargs: object) -> object:
         calls.append(1)
         return real(*args, **kwargs)
 
@@ -1763,7 +1763,7 @@ _MEMO_BOUNDS = {
     "_LEADERBOARD_CACHE": 64,
     "_METRIC_SCREEN_CACHE": 32,
     "_SIGNAL_TEST_CACHE": 16,
-    "_BACKTEST_CACHE": 64,
+    "_BACKTEST_CACHE": 24,
     "_REGIME_VERDICT_CACHE": 64,
     "_SWEEP_CACHE": 16,
     "_REPLICATION_CACHE": 8,

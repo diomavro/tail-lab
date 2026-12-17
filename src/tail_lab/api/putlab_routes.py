@@ -161,12 +161,16 @@ _BACKTEST_TTL_S = 120.0
 _SWEEP_TTL_S = 120.0
 _REGIME_VERDICT_TTL_S = 120.0
 #: The backtest and the regime verdict are what the cockpit prefetches: the
-#: primary combo plus six rail presets (`prefetchCombo` in PutLab.tsx), so 64
-#: holds nine such pages within one TTL.
+#: primary combo plus six rail presets (`prefetchCombo` in PutLab.tsx). A
+#: backtest carries every cycle and its equity curve: a 20-year weekly one is
+#: ~1 MB of JSON and ~7.9 MB as objects (measured in review), so 24 (three
+#: such pages within one TTL) caps it near 190 MB on the 1 GB VM. A regime
+#: verdict is three fixed regime slices, ~1 KB at any lookback, so 64 (nine
+#: pages) costs nothing.
 _BACKTEST_CACHE: RefreshingMemo[
     tuple[str, float, StrikeRule, float, float, str], PutBacktestResult
 ] = RefreshingMemo(
-    name="backtest", fresh_s=_BACKTEST_TTL_S, serve_stale_s=_BACKTEST_TTL_S, max_entries=64
+    name="backtest", fresh_s=_BACKTEST_TTL_S, serve_stale_s=_BACKTEST_TTL_S, max_entries=24
 )
 _REGIME_VERDICT_CACHE: RefreshingMemo[
     tuple[str, float, StrikeRule, float, float, str], RegimeVerdict
