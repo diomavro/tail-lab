@@ -130,6 +130,15 @@ describe('refusalWords', () => {
       '1,234 had no listed strike within 1pp of the depth, 40 quoted a spread over the cap, 12 had no bid',
     )
   })
+  test('every guard the generator writes has its own words', () => {
+    expect(
+      refusalWords(everyDay({ strike: 7, spread: 6, no_bid: 5, no_expiry: 4, no_quotes: 3, expiry_beyond_panel: 2, other: 1 })),
+    ).toBe(
+      '7 had no listed strike within 1pp of the depth, 6 quoted a spread over the cap, 5 had no bid, ' +
+        '4 listed no expiry 28 days out, 3 had no quotes, 2 would have held a put expiring after the panel ends, ' +
+        '1 were refused by another guard',
+    )
+  })
   test('a guard with no words is named by its key rather than dropped', () => {
     expect(refusalWords(everyDay({ new_guard: 3 }))).toBe('3 new_guard')
   })
