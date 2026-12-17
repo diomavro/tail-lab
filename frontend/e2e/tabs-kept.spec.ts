@@ -223,6 +223,32 @@ test.describe('a kept tab still opens on the shared controls', () => {
   })
 })
 
+test("an ⓘ's dialog does not float over the next tab, and is closed on return", async ({ page }) => {
+  // The dialog is portaled out of its table so no scroller clips it. Leaving
+  // by keyboard (arrows on the tab list) never sends the mousedown that closes
+  // it, and the tab it came from stays mounted, hidden.
+  await mockPutLabApi(page)
+  await page.goto('/')
+  await openTab(page, 'Bake-off')
+  const info = openPanel(page).locator('button.pl-concept').first()
+  await info.click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Bake-off', exact: true }).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('tab', { name: 'Regime', exact: true })).toHaveAttribute('aria-selected', 'true')
+  // Hidden in the same commit as the switch, read once, not retried: a close
+  // queued on hide lands about a second later (React runs a hidden tab's
+  // updates at idle priority), and a retrying assertion would wait for it.
+  expect(await page.locator('.pl-concept-pop').isVisible()).toBe(false)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.getByRole('tab', { name: 'Bake-off', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(info).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('.pl-concept-pop')).toHaveCount(0)
+})
+
 test.describe('the market-wide reads say when they fail (B1)', () => {
   test('a failed regimes read is an error on the Regime tab, not a "Loading" that never ends', async ({ page }) => {
     await mockPutLabApi(page, { fail: ['/api/putlab/regimes'] })

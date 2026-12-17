@@ -111,8 +111,16 @@ test.describe('two-tier ConceptInfo, with a mouse', () => {
     await button.hover()
     const tip = page.getByRole('tooltip')
     await expect(tip).toBeVisible()
-    // Portaled to the body, fixed: no scrolling ancestor can clip it.
-    expect(await tip.evaluate((el) => el.parentElement === document.body && getComputedStyle(el).position === 'fixed')).toBe(true)
+    // Portaled out of the table to the tab's panel, and fixed: no scrolling
+    // ancestor can clip it.
+    expect(
+      await tip.evaluate(
+        (el) =>
+          el.parentElement?.getAttribute('role') === 'tabpanel' &&
+          el.closest('.pl-scroll') === null &&
+          getComputedStyle(el).position === 'fixed',
+      ),
+    ).toBe(true)
     await expect(tip).toBeInViewport({ ratio: 1 })
   })
 })
