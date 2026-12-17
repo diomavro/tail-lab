@@ -2936,13 +2936,16 @@ def _seed_as_of_day(store: DeltaLakeStore, day: dt.date, *, n: int, expiry_gap_d
 
 #: Routes where reading no data is not the same as an empty lake: accuracy
 #: degrades each input on its own, so one read before the pinned partition
-#: leaves the others intact. Its truth must show every input found: the
-#: replication, the benchmarks and the price scan.
+#: leaves the others intact. Its truth must show each seeded input found:
+#: the replication, the benchmarks, the price scan and the regime mix. Quote
+#: coverage is not seeded here (it reads "model" either way), so an early
+#: read of it is not caught.
 _MEASURED_ON_THE_PINNED_DATE: dict[str, tuple[str, ...]] = {
     "/api/putlab/accuracy": (
         '"applicability":"direct","reference":"PPUT"',
         '"benchmarks":[{"index_symbol":"PPUT"',
         '"data_quality_flags":0,"data_quality_note":"clean across 300 bars"',
+        '"regime_mix":[{"regime":',
     ),
 }
 
