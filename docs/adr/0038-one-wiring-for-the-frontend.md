@@ -207,9 +207,9 @@ The wiring around them was never shared, so each panel re-does it:
      - **A `null` key neither subscribes nor fetches,** and its snapshot is
        the handle's current state, as a `null` key leaves the state alone
        today.
-     - **Snapshots are cached** per key and state: a handle returns the same
-       object until its state or key changes, as `useSyncExternalStore`
-       requires.
+     - **Snapshots are cached** per key, handle state and cache entry: a
+       handle returns the same object until one of those changes, as
+       `useSyncExternalStore` requires.
    - **`shared/useResource.ts`.** `useResource(resource, params | null,
      { debounceMs })`, where `null` disables the read as the shell's `null`
      keys do today. It is a thin adapter: it keeps one read handle per
@@ -679,9 +679,12 @@ The last three wait for open PRs:
     included, moves onto `useResource`, and `useCachedResource` and
     `ResourceState` are deleted (Decision 2). The prefetch moves onto
     `warm` with the backtest and verdict reads; a new positive e2e shows that,
-    after `PREFETCH_DELAY_MS`, a click onto a prefetched combo sends no
-    `/api/putlab/backtest` request, and is mutation-checked (with the
-    prefetch disabled it must go red). Today only the negative case is pinned
+    once the prefetch's responses have landed, a click onto a prefetched combo
+    sends no `/api/putlab/backtest` request **with that combo's params**
+    (filtered by query params, as `e2e/strike-rule.spec.ts:143-160` does: the
+    click starts a new prefetch round for the combo's uncached neighbours, so
+    an unfiltered "no request" is false for correct code). It is
+    mutation-checked: with the prefetch disabled it must go red. Today only the negative case is pinned
     (`e2e/strike-rule.spec.ts:143`, no prefetch in delta mode).
     `test_frontend_explained_headers.py` names `Ledger.tsx`.
 
