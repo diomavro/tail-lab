@@ -1,7 +1,9 @@
-import { EVIDENCE as E, LIVE, gateLabel, ruleLabel, ruleShort, type EveryDay, type HedgeConfig, type Standalone } from '../../../content/pitch'
-import { ConceptInfo } from '../ConceptInfo'
-import { fmtFixed } from '../format'
-import { Th } from '../Th'
+import { EVIDENCE as E, LIVE, gateLabel, ruleLabel, ruleShort, type Standalone } from '../content/pitch'
+import { ConceptInfo } from '../components/putlab/ConceptInfo'
+import { fmtFixed } from '../components/putlab/format'
+import { Th } from '../components/putlab/Th'
+import { PAPER_PEAK, deriveEvidence } from './evidence'
+import { atBudgets, backX, bp, ci, fate, level, num, plural, pct, pp, refusalWords, sameClose, sameRule, signed5, strikeRefused1319 } from './words'
 
 /* The Pitch: does the put book have a genuine edge? (docs/adr/0021, 2026-10-27
  * amendment.) Verdict first, then the evidence, then how to kill or rescue it.
@@ -26,40 +28,6 @@ function D({ d }: { d: string }) {
   return <span className="pl-date">{d}</span>
 }
 
-/** Signed percent with a true minus, at `digits` decimals. */
-function pct(x: number, digits = 1): string {
-  return `${x < 0 ? '−' : x > 0 ? '+' : ''}${Math.abs(x * 100).toFixed(digits)}%`
-}
-/** A level (a yield, a budget), unsigned: "+1.9%" would read as a change. */
-function level(x: number, digits = 1): string {
-  return `${(x * 100).toFixed(digits)}%`
-}
-/** Signed percentage points per year. */
-function pp(x: number | null, digits = 2): string {
-  if (x === null) return '—'
-  return `${x < 0 ? '−' : '+'}${Math.abs(x * 100).toFixed(digits)}pp/yr`
-}
-function bp(x: number): string {
-  return `${x < 0 ? '−' : '+'}${Math.abs(x * 10000).toFixed(1)}bp/yr`
-}
-function ci(c: readonly number[]): string {
-  return `[${fmtFixed(c[0]!)}, ${fmtFixed(c[1]!)}]`
-}
-/** fmtFixed, or a dash where the generator wrote null (no roll taken). */
-function num(x: number | null, digits = 2): string {
-  return x === null ? '—' : fmtFixed(x, digits)
-}
-/** A signed difference in terminal wealth, at 5 dp so a near-tie shows as one. */
-function signed5(x: number): string {
-  return `${x < 0 ? '−' : '+'}${Math.abs(x).toFixed(5)}`
-}
-/** Timing signals read from the close the put is bought at (pitch_evidence.py). */
-function sameClose(gate: string): boolean {
-  return /^(put_rich|put_cost|alpha)/.test(gate)
-}
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
-}
 /** The long rule label, swapped for a short one on a phone (putlab.css). */
 /** `budget`: on a phone the Budget/roll column is off-screen, so the short
  *  label carries it -- otherwise one rule's books read as three identical rows. */
@@ -75,145 +43,64 @@ function RuleCell({ rule, budget }: { rule: string; budget?: number }) {
   )
 }
 
-const spyRules = Object.entries(SPY.standalone)
-const spyNegative = spyRules.filter(([, s]) => s.mean_roi < 0).length
-const spyCiBelowZero = spyRules.filter(([, s]) => s.mean_roi_ci95[1]! < 0).length
-const qqqNegative = Object.values(QQQ.standalone).filter((s) => s.mean_roi < 0).length
-const spyPositive = spyRules.filter(([, s]) => s.mean_roi >= 0)
-const beaters = SPY.hedge.configs.filter((c) => c.drop_best)
-const cutDd = SPY.hedge.configs.filter((c) => c.max_dd > SPY.hedge.unhedged_max_dd)
-const cutDdAndLost = cutDd.filter((c) => c.edge <= 0).length
-const deeperDd = SPY.hedge.configs.filter((c) => c.max_dd < SPY.hedge.unhedged_max_dd)
-/** A put marked at more than this multiple of its cost on the drawdown's peak
- *  day makes the peak a paper gain, which the drawdown then gives back. */
-const PAPER_PEAK = 2
-/** Deeper drawdowns by what their peak was made of, read from the roll open
- *  on that day: a put marked far above its cost (a paper gain later given
- *  back), or no such put (premium bled). Not by calendar year. */
-const ddPaper = deeperDd.filter((c) => (c.max_dd_peak_put?.mark_multiple ?? 0) > PAPER_PEAK)
-const ddBled = deeperDd.filter((c) => !ddPaper.includes(c))
-/** Configs of one rule that share `key` (a span, a put), so the shared part is
- *  written once with the budgets listed: the three budgets of one rule often
- *  share the very same peak put. */
-function sameRule(cs: HedgeConfig[], key: (c: HedgeConfig) => string): HedgeConfig[][] {
-  const m = new Map<string, HedgeConfig[]>()
-  for (const c of cs) {
-    const k = `${c.rule}|${key(c)}`
-    m.set(k, [...(m.get(k) ?? []), c])
-  }
-  return [...m.values()]
-}
-const atBudgets = (g: HedgeConfig[]) =>
-  `${ruleLabel(g[0]!.rule)}, at ${g.map((c) => (c.budget * 100).toFixed(2)).join('/')}%`
-const fate = (x: number) => (x === 0 ? 'expired worthless' : `ended at ${fmtFixed(x, 2)}× its cost`)
-const budgetsPerRule = new Set(SPY.hedge.configs.map((c) => c.budget)).size
-const hedgeRules = [...new Set(SPY.hedge.configs.map((c) => c.rule))]
-const rulesAlwaysLose = hedgeRules.filter((r) => SPY.hedge.configs.filter((c) => c.rule === r).every((c) => c.edge <= 0))
-const rulesSometimesBeat = hedgeRules
-  .filter((r) => !rulesAlwaysLose.includes(r))
-  .map((r) => ({ rule: r, n: SPY.hedge.configs.filter((c) => c.rule === r && c.edge > 0).length }))
-const lastExits = spyRules.map(([, s]) => s.last_exit).sort()
-/** The dividend-inclusive yardstick for Cboe's total-return indices: SPX
- *  price growth plus the same flat yield the study accrues (log growth adds). */
-const spxWithDiv = E.cboe.SPX.growth + E.dividend_yield_assumed
-/** True when every config that beat unhedged did so on the same roll and
- *  falls behind without it -- the claim the verdict makes in words. */
-const oneRoll =
-  beaters.length > 0 &&
-  beaters.every((c) => c.drop_best!.best_entry === beaters[0]!.drop_best!.best_entry && c.drop_best!.edge_without_best < 0)
-const verdictChanges = LIVE.spy_verdicts.filter((v, i, a) => i > 0 && v.verdict !== a[i - 1]!.verdict).length
-const periodsWithWinners = (rule: string) =>
-  Object.values(SPY.standalone[rule]!.by_period).filter((v) => v.hits > 0).length
-const vxth = LIVE.book.filter((b) => b.program === 'VXTH')
-const survivors = T.bh.survivors.length
-const sel = T.roi_diff
-const selDg = T.dg
-const C08 = E.crisis_2008
-const c08Rules = (['5pct', '10pct', '15pct', '20pct'] as const).map((k) => [k, C08[k]] as const)
-const c08Beaters = c08Rules.flatMap(([k, r]) =>
-  r.books.filter((b) => b.terminal_without_best !== undefined).map((b) => ({ k, r, b })),
-)
-/** True when every 2008-09 book that ended ahead falls behind unhedged
- *  without its best month, and that month is the same for all of them. */
-const c08OneMonth =
-  c08Beaters.length > 0 &&
-  c08Beaters.every((x) => x.b.terminal_without_best! < x.r.unhedged.terminal && x.r.best_entry === c08Beaters[0]!.r.best_entry)
-const lastExpiry = LIVE.spy_verdicts.map((v) => v.last_expiry).reduce((a, b) => (b > a ? b : a))
-const bootReps = Math.round(1 / T.bh.p_floor - 1)
-const heldRules = Object.entries(T.bh.oracle).filter(([r]) => r.includes('_4w_hold'))
-const soldRules = Object.entries(T.bh.oracle).filter(([r]) => !r.includes('_4w_hold'))
-const notCrisisSmallest = T.bh.smallest_p.filter((x) => x.gate === 'regime=not_crisis')
-/** The skip-crisis test with the smallest percentile p. */
-const bestNotCrisis = notCrisisSmallest.reduce((a, b) => (b.oos_p < a.oos_p ? b : a))
-const notCrisisEverySold =
-  notCrisisSmallest.length === T.bh.smallest_p.length &&
-  new Set(notCrisisSmallest.map((x) => x.rule)).size === soldRules.length
-/** In sample, the not-crisis filter on the same rules: how many it helped,
- *  the range of the lift, and the distinct dates it skipped. */
-const notCrisisIs = {
-  helped: notCrisisSmallest.filter((x) => (x.is.roi_diff ?? 0) > 0).length,
-  lo: Math.min(...notCrisisSmallest.map((x) => x.is.roi_diff ?? 0)),
-  hi: Math.max(...notCrisisSmallest.map((x) => x.is.roi_diff ?? 0)),
-  perTest: Math.max(...notCrisisSmallest.map((x) => x.is_skipped.length)),
-  skipped: [...new Set(notCrisisSmallest.flatMap((x) => x.is_skipped))].sort(),
-}
-/** Every-session refusals in words, largest first. */
-const GUARD_WORDS: Record<string, string> = {
-  strike: 'had no listed strike within 1pp of the depth',
-  spread: 'quoted a spread over the cap',
-  no_bid: 'had no bid',
-  no_expiry: 'listed no expiry 28 days out',
-  no_quotes: 'had no quotes',
-  expiry_beyond_panel: 'would have held a put expiring after the panel ends',
-  other: 'were refused by another guard',
-}
-function refusalWords(ev: EveryDay): string {
-  return Object.entries(ev.refused_by_guard)
-    .sort((a, b) => b[1] - a[1])
-    .map(([g, n]) => `${n.toLocaleString('en-US')} ${GUARD_WORDS[g] ?? g}`)
-    .join(', ')
-}
-/** Strike-guard refusals from 2013 through 2019. */
-function strikeRefused1319(ev: EveryDay): number {
-  return Object.entries(ev.strike_refused_by_year)
-    .filter(([y]) => y >= '2013' && y <= '2019')
-    .reduce((a, [, n]) => a + n, 0)
-}
-const qqq20 = QQQ.standalone['20pct_4w_hold']!
-const qqq15 = QQQ.standalone['15pct_4w_hold']!
-/** "a return of +227.5 on its premium (228.5× the premium back)": the page
- *  defines return on premium as payback ÷ cost − 1, so the multiple is +1. */
-const backX = (roi: number) => `a return of +${fmtFixed(roi, 1)} on its premium (${fmtFixed(roi + 1, 1)}× the premium back)`
-const ovl = T.bh.smallest_p_overlap
-const spreadOff = C08.spread_guard_off
-const c08Gaps = C08.months_without_roll_date
-const ev20 = SPY.every_day['20pct_4w_hold']!
-const ev15 = SPY.every_day['15pct_4w_hold']!
-const qev20 = QQQ.every_day['20pct_4w_hold']!
-const qev15 = QQQ.every_day['15pct_4w_hold']!
-const ev20strike = ev20.refused_by_guard.strike ?? 0
-/** With the spread cap lifted, does every book that ends ahead still fall
- *  behind unhedged without its best roll? */
-const offOneMonth = Object.values(spreadOff.depths).every((d) =>
-  d.books.every((b) => b.terminal_without_best === undefined || b.terminal_without_best < d.unhedged.terminal),
-)
-const yearsSpan = Number(E.panels.SPY.last.slice(0, 4)) - Number(E.panels.SPY.first.slice(0, 4)) + 1
-const maxRolls = Math.max(...spyRules.map(([, s]) => s.n_rolls))
-const soldSpy = spyRules.filter(([r]) => !r.includes('_4w_hold'))
-const soldStats = soldSpy.map(([, s]) => s)
-const intrinsicExits = soldStats.reduce((n, s) => n + s.exits_at_intrinsic_itm, 0)
-/** Of those, the exits with no quote at all: strike above the panel's band. */
-const beyondPanel = soldStats.reduce((n, s) => n + s.exits_beyond_panel, 0)
-const bestBeyond = soldSpy.filter(([, s]) => s.best_roll_beyond_panel).map(([r]) => ruleLabel(r))
-const soldRolls = soldStats.reduce((n, s) => n + s.n_rolls, 0)
-/** No-bid sales that were out of the money, so credited nothing. */
-const otmNoBid = soldStats.reduce((n, s) => n + s.exits_at_intrinsic - s.exits_at_intrinsic_itm, 0)
-/** Premium a year at each budget, as a range over the rules. */
-const premiumAtBudget = [...new Set(SPY.hedge.configs.map((c) => c.budget))].map((b) => {
-  const xs = SPY.hedge.configs.filter((c) => c.budget === b).map((c) => c.premium_pct_per_year)
-  return `${Math.min(...xs).toFixed(1)}–${Math.max(...xs).toFixed(1)}%`
-})
-const alphaRefused = [1 - T.alpha_coverage[1]!, 1 - T.alpha_coverage[0]!].map((x) => Math.round(x * 100))
+const {
+  spyRules,
+  spyNegative,
+  spyCiBelowZero,
+  qqqNegative,
+  spyPositive,
+  beaters,
+  cutDd,
+  cutDdAndLost,
+  deeperDd,
+  ddPaper,
+  ddBled,
+  budgetsPerRule,
+  hedgeRules,
+  rulesAlwaysLose,
+  rulesSometimesBeat,
+  lastExits,
+  spxWithDiv,
+  oneRoll,
+  verdictChanges,
+  periodsWithWinners,
+  vxth,
+  survivors,
+  sel,
+  selDg,
+  C08,
+  c08Rules,
+  c08Beaters,
+  c08OneMonth,
+  lastExpiry,
+  bootReps,
+  heldRules,
+  soldRules,
+  notCrisisSmallest,
+  bestNotCrisis,
+  notCrisisEverySold,
+  notCrisisIs,
+  qqq20,
+  qqq15,
+  ovl,
+  spreadOff,
+  c08Gaps,
+  ev20,
+  ev15,
+  qev20,
+  qev15,
+  ev20strike,
+  offOneMonth,
+  yearsSpan,
+  maxRolls,
+  intrinsicExits,
+  beyondPanel,
+  bestBeyond,
+  soldRolls,
+  otmNoBid,
+  premiumAtBudget,
+  alphaRefused,
+} = deriveEvidence(E, LIVE)
 
 /** The best roll and its entry day -- or "—" when every roll lost its whole
  *  premium: then all tie at −1.0 and the first one's date would mean nothing. */

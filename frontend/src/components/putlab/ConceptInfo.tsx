@@ -8,7 +8,7 @@ import { CONCEPTS, type Concept, type ConceptId } from '../../content/concepts'
 // (portaled out to its tab panel, or the body from the rail) so it is never
 // clipped by a horizontally scrolling ancestor like the ranking or ledger
 // tables, and hides with its tab. See the Glossary tab
-// (views/GlossaryView.tsx) for the full reference -- this is the "look it up
+// (glossary/GlossaryView.tsx) for the full reference -- this is the "look it up
 // right here" version.
 //
 // Two tiers (docs/adr/0033). Tier 1 is a tooltip carrying `concept.short`,

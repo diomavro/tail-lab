@@ -3,10 +3,9 @@ import {
   CATEGORY_ORDER,
   CONCEPTS,
   CONCEPT_LIST,
-  type Concept,
-  type ConceptCategory,
   isConceptId,
-} from '../../../content/concepts'
+} from '../content/concepts'
+import { groupByCategory } from './groups'
 
 /* "What do these mean?" — the concept reference.
  *
@@ -22,9 +21,7 @@ import {
  * left rail and read across only where it matters.
  */
 
-const grouped: [ConceptCategory, Concept[]][] = CATEGORY_ORDER.map(
-  (cat) => [cat, CONCEPT_LIST.filter((c) => c.category === cat)] as [ConceptCategory, Concept[]],
-).filter(([, list]) => list.length > 0)
+const grouped = groupByCategory(CATEGORY_ORDER, CONCEPT_LIST)
 
 export function GlossaryView() {
   return (
