@@ -77,7 +77,7 @@ const GlossaryView = lazy(() => import('./views/GlossaryView').then((m) => ({ de
 const PortfolioView = lazy(() => import('./views/PortfolioView').then((m) => ({ default: m.PortfolioView })))
 const MarksView = lazy(() => import('./views/MarksView').then((m) => ({ default: m.MarksView })))
 const RegimeView = lazy(() => import('./views/RegimeView').then((m) => ({ default: m.RegimeView })))
-const OverlayView = lazy(() => import('./views/OverlayView').then((m) => ({ default: m.OverlayView })))
+const OverlayView = lazy(() => import('../../book/OverlayView').then((m) => ({ default: m.OverlayView })))
 const SurfaceView = lazy(() => import('./views/SurfaceView').then((m) => ({ default: m.SurfaceView })))
 
 /** A chunk that fails to load (a deploy replaced its hashed file while the

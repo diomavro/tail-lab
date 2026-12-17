@@ -257,7 +257,7 @@ Rules, precisely. **Distinguish two different arrows:**
 | New data source | `ingestion/<source>.py` (adapter) + a schema in `contracts/<dataset>.py`. If the source needs an API key or account, add the setup step to `HUMAN_TODO.md`, not code that assumes it exists. |
 | New sensitivity metric | `research/metrics/<metric>.py`, registered with the backtest comparison; a test pinning a synthetic case with a known answer (`docs/STANDARDS.md`). |
 | New gold mart | None exists yet, and the first one needs its own ADR (`docs/adr/0037` §Rejected). It would go in `transforms/marts/<mart>.py`, with a `contracts/` module describing its output shape. |
-| New Put Lab panel | **Today:** a component in `frontend/src/components/putlab/` taking data as props, composed by a view in `views/`, styled with `.pl-*` classes in `putlab.css`. Its response type is mirrored by hand into `frontend/src/api/client.ts`, and its read is added to `PutLab.tsx` as a `useCachedResource` keyed on only its real deps. A spec in `frontend/e2e/`, with fixtures. **Once `docs/adr/0038`'s batches land:** its surface's folder, its fetcher in `api/<router>.ts` over `api/http.ts`, its read a resource on `useResource` (from batch 1), and still a spec in `frontend/e2e/`. From batch 1, no new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). |
+| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures. |
 | New option-pricing implementation | A subclass of the `OptionPricer` ABC in `research/option_pricer.py`. Never change the interface's shape without an ADR (`docs/adr/0004`). |
 | New implied-vol surface analytic (forwards, smiles, no-arbitrage checks) | `research/vol_surface/` -- coordinates are log-forward moneyness `k = ln(K/F)` and total variance `w` (`docs/adr/0036`); a fit is never a certificate, so every diagnostic is evaluated on the observed range. |
 | New tail/strike-ladder analytic | `research/surface/<name>.py`. This package deliberately does **not** implement `OptionPricer`: it prices relative to an anchor and has no sigma, rate or clock (`docs/adr/0026`). |
@@ -268,20 +268,28 @@ Rules, precisely. **Distinguish two different arrows:**
 
 ## Frontend — `frontend/`
 
-React + TypeScript (strict), talking to `api/` over HTTP only. One typed HTTP
-client, `src/api/client.ts`, holds every `fetch` call and every response type.
-The types are mirrored by hand from the backend's pydantic response models,
-which live where the backend defines them: `api/schemas.py` (6 of the 23
-fetchers' models), `research/`, `contracts/`, `feedback/` and
-`api/coverage_routes.py`. Nothing checks the mirror yet. There is no separate
-`types.ts` (`src/components/putlab/types.ts` holds prop/control shapes, not
-response shapes).
+React + TypeScript (strict), talking to `api/` over HTTP only, through
+`src/api/`. `api/http.ts` is the one place that calls `fetch`: its `getJson`
+and `postJson` hold the ok-check and the only cast from a response body to a
+type, and a non-2xx response throws `ApiError(message, status, detail)`, whose
+`message` is the server's own `detail` when it sent one. The fetchers and their
+response types are in one module per backend router as `docs/adr/0038` moves
+them (`api/book.ts` so far); the rest are still in `api/client.ts`, which keeps
+its own `fetch` calls until ADR 0038's batch 3 moves them onto `http.ts`. The
+types are mirrored by hand from the backend's pydantic response models, which
+live where the backend defines them: `api/schemas.py` (6 of the 23 fetchers'
+models), `research/`, `contracts/`, `feedback/` and `api/coverage_routes.py`.
+Nothing checks the mirror yet. There is no separate `types.ts`
+(`src/components/putlab/types.ts` holds prop/control shapes, not response
+shapes).
 
 The app is the **Put Lab workspace** and nothing else. `PutLab.tsx` is the
 shell: it owns the shared controls, the active tab, the sheet, the market-wide
 reads (universe, regimes, VIX stretch) and the cached reads behind the
 Workspace, Regime and Surface tabs and the Bake-off's headline. Each of the
-nine tabs has a view under `components/putlab/views/` (the Workspace's ranking strip
+nine tabs has a view: in its surface's folder once ADR 0038 has moved it
+(`src/book/`'s `OverlayView` for the Book), else under `components/putlab/views/`
+(the Workspace's ranking strip
 sorts by fragility or by best return, `docs/adr/0028` 2026-10-11 amendment). `ParamRail` is the *only*
 control surface for the shared controls — do not add a second one (`docs/adr/
 0017`). It renders only the sections the open tab reads (`rail.ts`, `docs/adr/
@@ -289,9 +297,9 @@ control surface for the shared controls — do not add a second one (`docs/adr/
 **Pitch** renders a committed study, `src/content/pitch_evidence.json`, written
 offline by `make pitch-evidence` from the lake, so its figures are bundled at
 build time and change only when that file is regenerated and committed
-(`docs/DATA_FLOW.md` §2). Panels live mostly flat in `components/putlab/`, and
-the views compose them. Most take data as props, but nine files there (views
-included) fetch their own.
+(`docs/DATA_FLOW.md` §2). Panels not yet moved live mostly flat in
+`components/putlab/`, and the views compose them. Most take data as props, but
+some there (views included) still fetch their own.
 
 The shell's reads go through `useCachedResource` in `PutLab.tsx`:
 per-resource, module-level, keyed on **only** that resource's real
@@ -299,21 +307,48 @@ dependencies, debounced, and gated off by a `null` key when the tab that needs
 it is not showing. Bronze is immutable for a given `as_of`, so a combo seen
 once in a session never refetches. Keying a resource on the whole control
 object instead of its real deps is the mistake to avoid — it refetches the
-sweep when only the strike moved. The other reads are not on it: five
-components run their own fetch effect (`StrikeBuild`, `MarksChart`, and the
-Book's `OverlayView`, `BookPlan` and `ModelPlan`), `NameSignals` and
-`NameCoverage` use `useRead.ts`, and the Portfolio and the Bake-off fetch on a
-button.
+sweep when only the strike moved. The other reads are not on it.
+
+A moved surface reads through **`shared/useResource`** (ADR 0038 Decision 2).
+A resource (`defineResource` in `shared/resource.ts`, defined in the surface's
+own `.ts` module, as `book/resources.ts` does) is a keyed read with a bounded
+LRU of successful responses, kept for the page session, and an in-flight
+table whose aborts are reference-counted. Each component reads through its
+own handle, which debounces a key change, lets the latest key win, keeps a
+`ready` state marked `stale` through the debounce, and tags every state with
+the key it was made for. A 404 is `absent` and any other failure `error`,
+each with the HTTP status and the server's message. `shared/useAction` is the
+same for a button-driven run: a new run aborts the previous one, nothing else
+does. The state machine has no React and is tested in node
+(`shared/resource.test.ts`); the hooks are thin adapters, covered by e2e. Reads
+not moved yet still use their old wiring: `StrikeBuild` and `MarksChart` run
+their own fetch effect, `NameSignals` and `NameCoverage` use `useRead.ts`, and
+the Portfolio and the Bake-off fetch on a button.
 
 A tab's view unmounts when the reader leaves the tab, so its own state (the
 Portfolio's legs, a Bake-off run, the Book's inputs) resets on a round trip.
 
 **Where this is going: `docs/adr/0038`.** It sets the target shape (one
 `fetch` in `api/http.ts`, one read hook, a folder per surface under
-`frontend/src/`, visited tabs kept mounted with `<Activity>`, Vitest with an
-import-boundary test) and the batch order. Each surface has its own folder once
-its batch lands; until then its files are under `components/putlab/`, and this
-section describes them as they are.
+`frontend/src/`, visited tabs kept mounted with `<Activity>`) and the batch
+order. Each surface has its own folder once its batch lands; until then its
+files are under `components/putlab/`, and this section describes them as they
+are.
+
+**The import graph is enforced** by `src/architecture.test.ts` (Vitest, reading
+the source with node's `fs`): a global `fetch(` call only in `api/http.ts`;
+`api/` imports only `api/`; a surface folder (`screen`, `tape`, `bake-off`,
+`regime`, `marks`, `surface`, `book`, `pitch`, `portfolio`, `glossary`) imports
+only `api/`, `shared/` and `content/`, and only `shell/` imports a surface;
+`shared/` imports no surface and not `shell/`; a `.tsx` imports only types from
+`api/`, so its reads go through a resource or action in a `.ts` file. Until ADR
+0038's last batch, `components/` is the unmigrated remainder: the rules do not
+apply inside it, a migrated folder may import from it only the shared leaves
+named in the test (`format`, `chart`, `Th`, …), and `shell/` may also import
+views whose surface has not moved. Until batch 3, `api/client.ts` is exempt
+from the `fetch` rule. A crossing between surfaces is resolved by moving the
+shared piece to `shared/` or composing the two in `shell/`, never by an
+exception in the test.
 
 All styling is one scoped stylesheet, `components/putlab/putlab.css`, under
 `.putlab-root`. Every colour is a token defined there; nothing hard-codes a hex.
@@ -324,8 +359,14 @@ dark-mode rule of its own.
 Playwright starts the dev server and `e2e/fixtures/mock-api.ts` answers every
 `/api/**` call from the fixtures in `e2e/fixtures/`. Assert on rendered
 behaviour, not on fetch calls. `e2e/smoke-live.spec.ts` is the one spec that
-talks to a real backend and skips itself unless `PLAYWRIGHT_LIVE=1`. There is
-no unit-test runner yet: ADR 0038's batch 1 adds Vitest.
+talks to a real backend and skips itself unless `PLAYWRIGHT_LIVE=1`.
+
+Vitest (`npm test`, `vitest.config.ts`) runs `src/**/*.test.ts` in node, with
+its own `tsconfig.test.json`: pure modules, the resource state machine and the
+import graph. There are no component tests in a DOM (ADR 0038 §Left alone);
+rendered behaviour is the e2e suite's. CI's `e2e` job runs `npm run lint`
+(oxlint, `react/exhaustive-deps` and `typescript/no-explicit-any` on) and
+`npm test` ahead of the build.
 
 ## The medallion lakehouse
 

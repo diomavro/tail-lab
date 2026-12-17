@@ -1,8 +1,8 @@
-import type { PlanArm, PlanLegRow, PlanWindow, RollingSummary } from '../../../api/client'
-import type { Label } from '../chart'
-import { ChartLabels } from '../ChartLabels'
+import type { PlanArm, PlanLegRow, PlanWindow, RollingSummary } from '../api/book'
+import type { Label } from '../components/putlab/chart'
+import { ChartLabels } from '../components/putlab/ChartLabels'
 import { legName, pct, pp, share, usd } from './planFormat'
-import { Th } from '../Th'
+import { Th } from '../components/putlab/Th'
 
 /* The rolling-start verdict and one window's two arms, drawn. Shared by both
  * sources; ``legs`` is the real-quote source's per-index-leg rerun. The

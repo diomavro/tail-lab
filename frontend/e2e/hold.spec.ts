@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { BookPlanResponse, HedgeOverlayResponse, OverlayWindow } from '../src/api/client'
+import type { BookPlanResponse, HedgeOverlayResponse, OverlayWindow } from '../src/api/book'
 import { CONCEPTS } from '../src/content/concepts'
 import { BOOK_PLAN_MEASURED, bookPlanMeasuredWithoutRates } from './fixtures/book-plan'
 import { HEDGE_OVERLAY, HEDGE_OVERLAY_MEASURED, hedgeOverlayWithoutRates } from './fixtures/hedge-overlay'

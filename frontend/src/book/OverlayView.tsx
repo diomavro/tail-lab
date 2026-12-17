@@ -1,13 +1,7 @@
-import { useEffect, useState } from 'react'
-import {
-  ApiError,
-  fetchHedgeOverlay,
-  type BookPlanParams,
-  type ComparatorOption,
-  type HedgeOverlayResponse,
-  type ModelPlanParams,
-} from '../../../api/client'
-import { fmtFixed } from '../format'
+import { useState } from 'react'
+import type { BookPlanParams, ComparatorOption, ModelPlanParams } from '../api/book'
+import { fmtFixed } from '../components/putlab/format'
+import { useResource } from '../shared/useResource'
 import { BookPlan } from './BookPlan'
 import { BookPlanBar } from './BookPlanBar'
 import { LumpBook } from './LumpBook'
@@ -21,6 +15,7 @@ import {
   type LumpMetric,
   type PlanSource,
 } from './planFormat'
+import { hedgeOverlay, OVERLAY_PARAMS } from './resources'
 
 /* The Book: how much of the equity book should carry the hedge -- Rodman's
  * Paradox, tested on Cboe's real-quote programs. Named from docs/adr/0021's
@@ -41,11 +36,6 @@ import {
  * the plan bar can sit above the result it drives.
  */
 
-type State =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; data: HedgeOverlayResponse }
-
 const pct = (x: number, digits = 1) => `${fmtFixed(x * 100, digits)}%`
 
 export function OverlayView({ narrow }: { narrow: boolean }) {
@@ -55,28 +45,9 @@ export function OverlayView({ narrow }: { narrow: boolean }) {
   const [real, setRealState] = useState<BookPlanParams>(DEFAULT_REAL_PLAN)
   const [model, setModelState] = useState<ModelPlanParams>(DEFAULT_MODEL_PLAN)
   const [options, setOptions] = useState<ComparatorOption[]>([])
-  const [state, setState] = useState<State>({ status: 'loading' })
+  const state = useResource(hedgeOverlay, OVERLAY_PARAMS)
   const setReal = (p: Partial<BookPlanParams>) => setRealState((cur) => ({ ...cur, ...p }))
   const setModel = (p: Partial<ModelPlanParams>) => setModelState((cur) => ({ ...cur, ...p }))
-
-  useEffect(() => {
-    const ctl = new AbortController()
-    fetchHedgeOverlay(ctl.signal)
-      .then((data) => setState({ status: 'ready', data }))
-      .catch((err: unknown) => {
-        if (ctl.signal.aborted) return
-        setState({
-          status: 'error',
-          message:
-            err instanceof ApiError && err.status === 404
-              ? `Nothing to blend: ${err.message}.`
-              : err instanceof Error
-                ? err.message
-                : String(err),
-        })
-      })
-    return () => ctl.abort()
-  }, [])
 
   return (
     <div className="pl-book">
@@ -141,6 +112,7 @@ export function OverlayView({ narrow }: { narrow: boolean }) {
       {mode === 'lump' && (
         <>
           {state.status === 'loading' && <p className="pl-lede">Blending…</p>}
+          {state.status === 'absent' && <p className="pl-caveat">Nothing to blend: {state.message}.</p>}
           {state.status === 'error' && <p className="pl-caveat">{state.message}</p>}
           {state.status === 'ready' && <LumpBook data={state.data} metric={metric} />}
         </>

@@ -3,11 +3,14 @@
 ``docs/adr/0033`` (section 5.4): a ``<th>`` is written ``<Th concept=...>``
 (header plus a ConceptInfo), a stat label ``<StatK concept=...>``. A header
 that needs no explanation says so with ``data-noexplain="index|name|row-label"``.
-This is a static scan of ``frontend/src/components/putlab/**/*.tsx``; the browser
-twin (``frontend/e2e/explained.spec.ts``) checks the rendered result.
+This is a static scan of ``frontend/src/**/*.tsx``; the browser twin
+(``frontend/e2e/explained.spec.ts``) checks the rendered result.
 
 Every file under that tree is scanned; there is no allow-list of files still to
-convert (step C of the sweep emptied it and the mechanism was deleted).
+convert (step C of the sweep emptied it and the mechanism was deleted). The root
+is all of ``frontend/src``, not ``components/putlab``, because ``docs/adr/0038``
+moves the panels into one folder per surface: a narrower root would silently
+stop scanning each file it moves.
 """
 
 from __future__ import annotations
@@ -17,20 +20,20 @@ from pathlib import Path
 
 import pytest
 
-PUTLAB = Path(__file__).resolve().parents[1] / "frontend/src/components/putlab"
+SRC = Path(__file__).resolve().parents[1] / "frontend/src"
 ALLOWED_NOEXPLAIN = {"index", "name", "row-label"}
 
 #: The two components that are allowed to spell the raw elements.
-WRAPPERS = {"Th.tsx", "StatK.tsx"}
+WRAPPERS = {"components/putlab/Th.tsx", "components/putlab/StatK.tsx"}
 
 _TAG_START = re.compile(r"<th(?=[\s>/])")
 
 
 def _tsx_files() -> list[Path]:
-    return sorted(PUTLAB.rglob("*.tsx"))
+    return sorted(SRC.rglob("*.tsx"))
 
 
-def _rel(path: Path, root: Path = PUTLAB) -> str:
+def _rel(path: Path, root: Path = SRC) -> str:
     return path.relative_to(root).as_posix()
 
 
@@ -64,7 +67,7 @@ def raw_th_tags(src: str) -> list[str]:
     return [src[m.start() : _tag_end(src, m.start())] for m in _TAG_START.finditer(src)]
 
 
-def offences(path: Path, root: Path = PUTLAB) -> list[str]:
+def offences(path: Path, root: Path = SRC) -> list[str]:
     """What is wrong with one file, as readable lines."""
     src = path.read_text()
     name = _rel(path, root)
@@ -87,8 +90,15 @@ def test_the_scanner_reads_the_tree() -> None:
     assert files, "scanned no files: the rule would pass vacuously"
     names = {_rel(p) for p in files}
     assert names >= WRAPPERS
-    # The files the sweep converted are really in the tree it scans.
-    assert {"views/PitchView.tsx", "Ledger.tsx", "views/SurfaceView.tsx"} <= names
+    # The files the sweep converted are really in the tree it scans, the ones
+    # ADR 0038 has moved out of components/putlab included.
+    assert {
+        "components/putlab/views/PitchView.tsx",
+        "components/putlab/Ledger.tsx",
+        "components/putlab/views/SurfaceView.tsx",
+        "book/LumpBook.tsx",
+        "book/HoldSize.tsx",
+    } <= names
 
 
 def test_every_file_explains_every_header_and_label() -> None:
@@ -97,8 +107,8 @@ def test_every_file_explains_every_header_and_label() -> None:
 
 
 def test_the_wrappers_carry_the_concept_button() -> None:
-    assert "ConceptInfo" in (PUTLAB / "Th.tsx").read_text()
-    stat_k = (PUTLAB / "StatK.tsx").read_text()
+    assert "ConceptInfo" in (SRC / "components/putlab/Th.tsx").read_text()
+    stat_k = (SRC / "components/putlab/StatK.tsx").read_text()
     assert "pl-stat-k" in stat_k and "pl-readout-k" in stat_k and "ConceptInfo" in stat_k
 
 
@@ -130,10 +140,10 @@ def test_a_regression_in_a_converted_file_is_caught(tmp_path: Path) -> None:
     converted file and the offence list must name both."""
     broken = tmp_path / "BakeOff.tsx"
     broken.write_text(
-        (PUTLAB / "BakeOff.tsx").read_text()
+        (SRC / "components/putlab/BakeOff.tsx").read_text()
         + '\n<th>Bare</th>\n<div className="pl-stat-k">k</div>\n'
     )
     problems = offences(broken, tmp_path)
     assert any("raw <th>" in p for p in problems)
     assert any("pl-stat-k" in p for p in problems)
-    assert offences(PUTLAB / "BakeOff.tsx") == []
+    assert offences(SRC / "components/putlab/BakeOff.tsx") == []

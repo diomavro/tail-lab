@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { HedgeOverlayResponse, OverlayWindow } from '../src/api/client'
+import type { HedgeOverlayResponse, OverlayWindow } from '../src/api/book'
 import { HEDGE_OVERLAY } from './fixtures/hedge-overlay'
-import { mockPutLabApi } from './fixtures/mock-api'
+import { apiRequests, mockPutLabApi } from './fixtures/mock-api'
 
 // The Book: Rodman's Paradox (Artemis Capital, 2016) tested on Cboe's
 // real-quote hedge programs. The fixture is the real computed result, so the
@@ -303,6 +303,17 @@ test('a snapshot without SPX says so, rather than claiming the lake is empty', a
   await page.goto('/')
   await page.getByRole('tab', { name: 'Book' }).click()
   await expect(page.getByText('Nothing to blend: no SPX rows in the snapshot known as of 2026-10-03.')).toBeVisible()
+})
+
+test('a return to the Book is served from the page session, not refetched (docs/adr/0038)', async ({ page }) => {
+  await openBook(page)
+  await expect(region(page, /PPUT/).first()).toBeVisible()
+  await page.getByRole('tab', { name: 'Glossary' }).click()
+  await page.getByRole('tab', { name: 'Book' }).click()
+  await expect(region(page, /PPUT/).first()).toBeVisible()
+  // Wait out any debounce, so a hit that refetches behind it still goes red.
+  await page.waitForTimeout(600)
+  expect(apiRequests(page).filter((p) => p === '/api/putlab/hedge-overlay')).toHaveLength(1)
 })
 
 // ------------------------------------------------------------- geometry

@@ -277,8 +277,8 @@ local-ci:
 	@echo "=== hygiene (no conflict markers, make help parses) ==="
 	@! git grep -nE '^(<<<<<<< |>>>>>>> |=======$$)' -- . || (echo "conflict markers committed" && false)
 	@$(MAKE) --no-print-directory help > /dev/null
-	@echo "=== frontend (typecheck + lint + build) ==="
-	@cd frontend && npm run typecheck && npm run lint && npm run build
+	@echo "=== frontend (typecheck + lint + vitest + build) ==="
+	@cd frontend && npm run typecheck && npm run lint && npm test && npm run build
 	@echo "=== e2e (hermetic; starts its own dev server, mocks every /api/**) ==="
 	@# MEMORY-BOUND on this machine, and that is the honest caveat on treating
 	@# `local-ci` as a CI substitute. Measured 2026-09-19: 79 passed in 3.2 min

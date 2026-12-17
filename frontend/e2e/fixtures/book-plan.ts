@@ -15,7 +15,7 @@
 //
 // Only the provenance ids are fake.
 
-import type { BookPlanResponse } from '../../src/api/client'
+import type { BookPlanResponse } from '../../src/api/book'
 
 export const BOOK_PLAN: BookPlanResponse = {
   "cboe_snapshot": "cboe_strategy@2026-10-02",

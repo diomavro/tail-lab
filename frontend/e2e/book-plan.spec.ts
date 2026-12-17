@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { BookPlanResponse } from '../src/api/client'
+import type { BookPlanResponse } from '../src/api/book'
 import { BOOK_PLAN, BOOK_PLAN_BILLS_REFUSED } from './fixtures/book-plan'
 import { MODEL_PLAN } from './fixtures/model-plan'
 import { apiRequests, mockPutLabApi } from './fixtures/mock-api'
@@ -141,6 +141,18 @@ test('typing a number sends one request, not one per keystroke', async ({ page }
   await expect.poll(() => seen.includes('25000')).toBe(true)
   await page.waitForTimeout(600)
   expect(seen.length).toBe(1)
+})
+
+test('a plan already run is not rerun when the reader comes back to it (docs/adr/0038)', async ({ page }) => {
+  await openPlan(page)
+  await expect(page.getByTestId('plan-share')).toBeVisible()
+  const plan = page.getByRole('radiogroup', { name: 'Plan' })
+  await plan.getByText('Lump sum').click()
+  await plan.getByText('Monthly contributions').click()
+  await expect(page.getByTestId('plan-share')).toBeVisible()
+  // Past PLAN_DEBOUNCE_MS (400), so a hit that refetches behind it still goes red.
+  await page.waitForTimeout(600)
+  expect(apiRequests(page).filter((p) => p === '/api/putlab/book-plan')).toHaveLength(1)
 })
 
 test('a server failure reads as a failure, not as nothing to plan', async ({ page }) => {

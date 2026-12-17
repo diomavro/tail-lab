@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { BookPlanParams, ComparatorOption, ModelPlanParams } from '../../../api/client'
+import type { BookPlanParams, ComparatorOption, ModelPlanParams } from '../api/book'
 import {
   amount,
   COMPARATOR_BUTTONS,
