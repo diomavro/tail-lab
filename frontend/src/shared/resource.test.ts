@@ -145,12 +145,13 @@ describe('debounce and latest-wins', () => {
     expect(calls).toHaveLength(1) // r joined other's request
     r.read('b')
     clock.advance(0)
+    calls[0]!.resolve('data:a') // the old key lands while the new one is pending
+    await flush()
+    expect(r.state).toEqual({ status: 'loading', key: 'b' })
+    expect(other.state).toEqual(ready('a'))
     calls[1]!.resolve('data:b')
     await flush()
-    calls[0]!.resolve('data:a')
-    await flush()
     expect(r.state).toEqual(ready('b'))
-    expect(other.state).toEqual(ready('a'))
   })
 })
 
@@ -347,10 +348,7 @@ describe('the cache', () => {
     await load('b')
     const peek = reader()
     expect(peek.handle.snapshot('a')).toEqual(ready('a')) // a snapshot: 'a' stays oldest
-    const hit = reader()
-    hit.read('b')
-    hit.leave() // a subscription hit: 'b' is newest anyway
-    await load('c') // evicts 'a'
+    await load('c') // so 'c' evicts 'a', not 'b'
     expect(peek.handle.snapshot('a')).toEqual({ status: 'loading', key: 'a' })
     expect(peek.handle.snapshot('b')).toEqual(ready('b'))
 

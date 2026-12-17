@@ -12,6 +12,10 @@ import { describe, expect, test } from 'vitest'
  *   4. shared/ imports no surface folder and not shell/.
  *   5. A .tsx file imports only types from api/.
  *
+ * The rules govern the app's source, not its tests: a *.test.ts file is not in
+ * the bundle, may name `fetch` in a fake, and holds planted sources (this one
+ * does) that would otherwise read as its own imports.
+ *
  * Migration clause, until ADR 0038's last batch deletes components/: the rules
  * do not apply inside components/ (the unmigrated remainder), and a migrated
  * folder may import from it only the shared leaves that have not reached
@@ -103,9 +107,10 @@ export function violations(files: Record<string, string>): string[] {
   for (const [path, src] of Object.entries(files)) {
     const folder = top(path)
     if (folder === 'components') continue // the unmigrated remainder (migration clause)
+    if (path.endsWith('.test.ts')) continue // not in the bundle
 
     // Rule 1.
-    if (!path.endsWith('.test.ts') && path !== 'api/http.ts' && path !== 'api/client.ts' && FETCH_CALL.test(src)) {
+    if (path !== 'api/http.ts' && path !== 'api/client.ts' && FETCH_CALL.test(src)) {
       found.push(`${path}: calls fetch( outside api/http.ts (rule 1)`)
     }
 
@@ -113,9 +118,8 @@ export function violations(files: Record<string, string>): string[] {
       const to = imp.target === null ? null : top(imp.target)
       const at = `${path}: imports '${imp.spec}'`
 
-      // Rule 2. (A test file may import its runner and node; it is not in the bundle.)
-      const testRunner = path.endsWith('.test.ts') && to === null
-      if (folder === 'api' && to !== 'api' && !testRunner) found.push(`${at}; api/ imports only api/ (rule 2)`)
+      // Rule 2.
+      if (folder === 'api' && to !== 'api') found.push(`${at}; api/ imports only api/ (rule 2)`)
       if (to === null) continue
 
       // Migration clause: from components/, only the shared leaves (shell/ may import anything).
@@ -173,6 +177,20 @@ describe('the real tree', () => {
 
 // ---- Each rule on a planted tree: a rule that cannot go red is not a rule.
 
+describe('test files are outside the rules', () => {
+  test('a test may import its runner, node and any folder, and fake fetch', () => {
+    expect(
+      violations({
+        'api/http.test.ts': "import { test } from 'vitest'\nimport { x } from '../book/x'\nfetch('/x')",
+        'shared/a.test.ts': "import { x } from '../shell/x'",
+      }),
+    ).toEqual([])
+  })
+  test('but a .test.tsx is not a test file here, and keeps the rules', () => {
+    expect(violations({ 'book/A.test.tsx': "import { fetchX } from '../api/book'" })).toHaveLength(1)
+  })
+})
+
 describe('rule 1: fetch only in api/http.ts', () => {
   test('a global fetch call elsewhere is caught', () => {
     expect(violations({ 'shared/x.ts': "export const f = () => fetch('/api/x')" })).toHaveLength(1)
@@ -182,7 +200,6 @@ describe('rule 1: fetch only in api/http.ts', () => {
     expect(
       violations({
         'api/http.ts': "export const g = () => fetch('/api/x')",
-        'shared/x.test.ts': "const f = () => fetch('/x')",
         'book/r.ts': 'export const r = defineResource({ fetch: (p, s) => get(p, s) })\nr.fetch(1)\nwindow.fetch',
       }),
     ).toEqual([])
@@ -198,13 +215,10 @@ describe('rule 2: api/ imports only api/', () => {
   test('a relative import out of api/ is caught, and so is a package', () => {
     expect(violations({ 'api/book.ts': "import { fmt } from '../shared/format'" })).toHaveLength(1)
     expect(violations({ 'api/book.ts': "import { useState } from 'react'" })).toHaveLength(1)
+    expect(violations({ 'api/book.ts': "import '../shared/side-effect'" })).toHaveLength(1) // a bare import too
   })
-  test('an import within api/ passes, and a test may import its runner', () => {
+  test('an import within api/ passes', () => {
     expect(violations({ 'api/book.ts': "import { getJson } from './http'" })).toEqual([])
-    expect(violations({ 'api/http.test.ts': "import { test } from 'vitest'\nimport { getJson } from './http'" })).toEqual([])
-  })
-  test('a test in api/ still may not import outside api/', () => {
-    expect(violations({ 'api/http.test.ts': "import { x } from '../shared/x'" })).toHaveLength(1)
   })
 })
 
@@ -216,6 +230,7 @@ describe('rule 3: a surface imports api/, shared/, content/; only shell/ imports
   })
   test('a root file importing a surface is caught; shell/ may', () => {
     expect(violations({ 'App.tsx': "import { V } from './book/V'" })).toHaveLength(1)
+    expect(violations({ 'App.tsx': "const V = lazy(() => import('./book/V'))" })).toHaveLength(1) // a lazy chunk too
     expect(violations({ 'content/c.ts': "import { V } from '../book/V'" })).toHaveLength(1)
     expect(violations({ 'shell/S.tsx': "const V = lazy(() => import('../book/V'))" })).toEqual([])
   })
