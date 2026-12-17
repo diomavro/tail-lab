@@ -268,7 +268,7 @@ def test_a_yield_of_the_names_own_is_never_replaced(
     run = _run(_lake(tmp_path, DAY), asset)
     want = build_dividend_yields(_tiingo(DAY))[asset].at(DAY)
     assert (run.reading.q, run.reading.q_source) == (want.q, source)
-    assert run.reading.q_source != "assumed"
+    assert "assumed" not in run.reading.rate_note, run.reading.rate_note
 
 
 # --- point in time ---------------------------------------------------------------
