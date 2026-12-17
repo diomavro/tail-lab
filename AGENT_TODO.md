@@ -256,8 +256,9 @@ are interactive PRs, not items for this backlog.
       OHLCV (`put_roll.price_snapshot_ids`), and the run log carries
       `price_prehistory_snapshot`, and the memory `run_id` appends the
       panel snapshot. The Surface and the strike preview keep reading OHLCV
-      alone (`put_roll.load_ohlcv_series`): both promise never to touch the
-      panel. Open question: should the Surface's realised tail index fit over
+      alone (`put_roll.load_ohlcv_prices_cited` in `research/surface/reads.py`,
+      `put_roll.load_ohlcv_series` in the preview): both promise never to
+      touch the panel. Open question: should the Surface's realised tail index fit over
       the deeper path (2010+ for SPY), which would include Aug 2011 and
       Aug 2015? Not done: NVDA/TSLA are refused today
       (their seam basis is ~40 and ~15, two splits compounded, not in
