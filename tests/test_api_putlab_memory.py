@@ -206,3 +206,15 @@ def test_the_run_id_names_the_panel_a_spliced_path_read(
     assert outcomes and all(
         o["last_run_id"].endswith("#optionsdx_quotes_spy@PANEL") for o in outcomes
     )
+
+
+@pytest.mark.parametrize("asset", ["../../x", "spy/../vix", " spy "])
+def test_a_ticker_that_fails_the_pattern_is_a_422_on_both_routes(
+    client: TestClient, asset: str
+) -> None:
+    """The asset is an ``AssetQuery`` on the write and on the read: a path in
+    the ticker is refused before it reaches the lake or the memory."""
+    params = {**_RULE, "asset": asset}
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    assert client.post("/api/putlab/memory/record", params=params, headers=auth).status_code == 422
+    assert client.get("/api/putlab/memory", params=params).status_code == 422

@@ -27,7 +27,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 
 from tail_lab.api.auth import RequireToken
-from tail_lab.api.deps import AsOfDep, LakeStoreDep, MemoryDep
+from tail_lab.api.deps import AsOfDep, AssetQuery, LakeStoreDep, MemoryDep
 from tail_lab.api.schemas import (
     MemoryPriorArt,
     MemoryPriorArtSection,
@@ -51,10 +51,9 @@ logger = logging.getLogger("tail_lab.api.putlab.memory")
 RECORD_NOTIONAL = 1000.0
 
 
-#: The rule's parameters, shared by the write and the read. ``asset`` is not
-#: ``AssetQuery``: it is hashed as given into the rule's memory address, and
-#: lower-casing it would move an existing record.
-_Asset = Annotated[str, Query(description="Underlying ticker, e.g. spy.")]
+#: The rule's parameters, shared by the write and the read. The ticker is an
+#: ``AssetQuery`` like every other route's; ``RuleSpec`` lower-cases it too, so
+#: the memory address is the same either way.
 _Moneyness = Annotated[float, Query(gt=0, lt=100)]
 _TenorWeeks = Annotated[float, Query(gt=0, le=52)]
 _Years = Annotated[float, Query(gt=0, le=20)]
@@ -62,7 +61,7 @@ _Years = Annotated[float, Query(gt=0, le=20)]
 
 @router.post("/api/putlab/memory/record", dependencies=[RequireToken])
 def record_verdict(
-    asset: _Asset,
+    asset: AssetQuery,
     moneyness_pct: _Moneyness,
     tenor_weeks: _TenorWeeks,
     years: _Years,
@@ -138,7 +137,7 @@ def record_verdict(
 
 @router.get("/api/putlab/memory")
 def prior_art(
-    asset: _Asset,
+    asset: AssetQuery,
     moneyness_pct: _Moneyness,
     tenor_weeks: _TenorWeeks,
     years: _Years,
