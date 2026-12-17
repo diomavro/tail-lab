@@ -23,9 +23,10 @@ import { bandShare, residualNote, residualSign, residualsOf, timelineSummary } f
  * failure is final until a reload), or read but empty. A "Loading" that never
  * ends is not one of them.
  *
- * `accuracy` is the shell's residuals read for the rail's strike and tenor
- * only: one made at the previous strike shows as measuring, never under the
- * new one (shell/keyedState.ts's shownFor).
+ * `accuracy` is the shell's residuals read for the controls it is keyed on
+ * (name, strike, tenor and years) as they are now: one made at the previous
+ * strike shows as measuring, never under the new one (shell/keyedState.ts's
+ * shownFor).
  */
 
 interface Props {

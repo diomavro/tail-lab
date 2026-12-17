@@ -3,9 +3,9 @@ import type { ResourceState } from '../shared/resourceState'
 import { shownFor, type Keyed } from './keyedState'
 
 /* A read is shown only for the key it was made for (docs/adr/0038). The
- * Regime tab's residuals are measured at the rail's strike and tenor, and the
- * copy names the program "nearest the strike and tenor on the rail": the
- * previous strike's answer under the new rail would be a false sentence, and
+ * Regime tab's residuals are keyed on the name, strike, tenor and years, and
+ * the copy names the program "nearest the strike and tenor on the rail": the
+ * previous key's answer under the new controls would be a false sentence, and
  * its failure a false alarm. */
 
 const A = '["spy",5,4,4]'

@@ -69,7 +69,7 @@ test('the residual names the model it measures', async ({ page }) => {
   await expect(page.getByText(/flips sign/)).toBeVisible()
 })
 
-test.describe('a residual is shown only for the strike and tenor it was measured at', () => {
+test.describe('a residual is shown only for the controls it was measured at', () => {
   // The residuals are the shell's accuracy read, keyed on the rail. For one
   // debounce after a strike change that read still holds the previous
   // strike's answer; the tab shows it as measuring, never under the new rail.
@@ -94,7 +94,7 @@ test.describe('a residual is shown only for the strike and tenor it was measured
     expect(text).toContain('residual: measuring…')
   })
 
-  test('the new strike’s residuals land, and a strike already read shows its own at once', async ({ page }) => {
+  test('the new strike’s residuals land, and a strike already read shows its own on return', async ({ page }) => {
     await page.route(
       (url) => url.pathname === '/api/putlab/accuracy' && url.searchParams.get('moneyness_pct') === '10',
       (route) =>
@@ -116,7 +116,9 @@ test.describe('a residual is shown only for the strike and tenor it was measured
     await strikes.getByText('10%').click()
     await expect(openPanel(page).getByText('+2.56%/yr residual')).toBeVisible()
     await expect(openPanel(page)).toContainText('PPUT3M is the program nearest the strike and tenor')
-    // Back to 5%, read already: its residuals, never "measuring" in between.
+    // Back to 5%, read already: its residuals, read once. This cannot see a
+    // frame-long "measuring" (React has flushed before the read), so it does
+    // not pin shownFor's cache fallback; keyedState.test.ts does.
     await strikes.getByText('5%', { exact: true }).click()
     const text = (await openPanel(page).textContent()) ?? ''
     expect(text).toContain('+2.19%/yr residual')

@@ -220,8 +220,9 @@ export interface ShellReads {
   backtest: ResourceState<PutBacktestResponse>
   regimeVerdict: ResourceState<RegimeVerdictResponse>
   accuracy: ResourceState<AccuracyResponse>
-  /** The accuracy read as the Regime tab shows it: only for the rail's
-   *  current strike and tenor (shownFor), never the previous key's answer or
+  /** The accuracy read as the Regime tab shows it: only for the controls
+   *  its key holds now (name, strike, tenor and years; shownFor), never the
+   *  previous key's answer or
    *  failure during the debounce. The Workspace still takes `accuracy`, as it
    *  did, until batch 11. */
   regimeAccuracy: ResourceState<AccuracyResponse>

@@ -333,9 +333,9 @@ to the open tab; the dateline prints the Surface's session only for the key it
 was read for (`sessionShown`). Through a key change a cached read holds its
 previous key's state for the debounce, and `ResourceState` carries no key; so
 the accuracy read, shared by the Workspace and the Regime tab, stamps its state
-with its key, and the Regime tab is handed only a state made for the rail's
-strike and tenor (`shell/keyedState.ts`'s `shownFor`), else that key's cached
-answer, else loading. The market-wide
+with its key, and the Regime tab is handed only a state made for the controls
+that key holds (name, strike, tenor and years; `shell/keyedState.ts`'s
+`shownFor`), else that key's cached answer, else loading. The market-wide
 reads are on `useResource` (below) and are read once per page session: a failed
 regimes read is an error on the Regime tab, never a "Loading" that does not
 end, and the rail falls back to its built-in names while the universe is not
