@@ -144,6 +144,9 @@ The wiring around them was never shared, so each panel re-does it:
      server's text, or `null`) and `message` (`detail`, else
      `<METHOD> <path> failed: <status>`). `detail` is read the way `detailOf`
      reads it today: a string as is, a 422's list joined as `field: msg`.
+   - Its constructor stays `new ApiError(message, status)`, with `detail` an
+     optional third argument, so the 23 existing `new ApiError(…)` calls in
+     `src/` keep compiling unchanged.
    - The fetchers move out of `client.ts` into `api/<router>.ts`, one module per
      ADR 0037 router (`screen`, `bake_off`, `tape`, `regime`, `surface`,
      `marks`, `book`, …), so one frontend module mirrors one backend router.
@@ -163,11 +166,24 @@ The wiring around them was never shared, so each panel re-does it:
      bounded by `cap`. It keeps successful responses only: an error or an
      absent result is never cached. It also has `warm(params, signal)`,
      which fetches and caches a key without a component, for the shell's
-     prefetch (`prefetchCombo`, `PutLab.tsx:252`, `:257`). It runs in node,
-     so Vitest tests it with a fake `fetch`.
+     prefetch (`prefetchCombo`, `PutLab.tsx:252`, `:257`). Like the prefetch
+     today (`if (!BACKTEST_CACHE.has(key))`, `PutLab.tsx:251`), `warm` skips
+     a key already cached and sends nothing.
+   - **The read state machine lives in the same module, as a plain store.**
+     Debounce, latest-wins, settling, abort and the stale mark (below) are a
+     store per resource and key, driven by an injected clock and `fetch`, with
+     no React. Vitest tests it in node: B1's "no settled request leaves it
+     `loading`" and "a state carries the key it was made for" are pinned on
+     the store.
    - **`shared/useResource.ts`.** `useResource(resource, params | null,
      { debounceMs })`, where `null` disables the read as the shell's `null`
-     keys do today.
+     keys do today. It is a thin adapter: it subscribes to the store through
+     `useSyncExternalStore` and holds no logic of its own. `useAction` is the
+     same over an action store. Node cannot run effects, so the adapters are
+     covered by e2e, not Vitest: from batch 1 by `e2e/book.spec.ts` and
+     `e2e/book-plan.spec.ts`, which drive the Book's reads; from batch 11 also
+     by `e2e/health.spec.ts:105-114` (the debounce sequence) and
+     `e2e/ranking.spec.ts:1320` (retry when a key returns).
      - It returns `loading`, `ready`, `absent` or `error`. The latest request
        wins, and every state carries the key it belongs to, so a consumer
        never re-checks a name by hand.
@@ -178,7 +194,7 @@ The wiring around them was never shared, so each panel re-does it:
        describes exactly that sequence. A no-flash variant (stale data until the
        new data lands) would be a visible change, and is not part of this ADR.
      - **No settled request leaves it `loading`:** B1's failure mode is a
-       state the hook cannot reach, and a Vitest case pins it.
+       state the store cannot reach, and a Vitest case on the store pins it.
    - **What counts as absent.** A 404 is `absent`; any other failure is
      `error`. A resource may also declare 422 absent (`absentOn: [404, 422]`),
      which keeps `useRead`'s mapping for `NameSignals` and `NameCoverage`.
@@ -322,16 +338,18 @@ The wiring around them was never shared, so each panel re-does it:
   `as_of`". It would also be the third runtime dependency.
 - **No router.** Putting the tab and controls in the URL is a product
   decision, not wiring.
-- **No component tests in a DOM.** Vitest runs in node only. Rendered
-  behaviour stays the hermetic e2e suite's job (`ARCHITECTURE.md`: "assert on
+- **No component tests in a DOM.** Vitest runs in node only, which is why
+  the hooks' logic sits in a store (Decision 2). Rendered behaviour, the
+  hooks' adapters included, stays the hermetic e2e suite's job (`ARCHITECTURE.md`: "assert on
   rendered behaviour").
 - **One stylesheet, one control surface, lazy chunks, the hermetic e2e
   suite.** `putlab.css`, `ParamRail` (ADR 0017, 0028) and the
   `ChunkBoundary` stay as they are.
 - **What the prefetch warms** (`PutLab.tsx:469-496`) is unchanged: at the
   default controls, 6 combos, each a backtest and a verdict read. It moves
-  with the shell's reads into a `.ts` module (batch 2), onto
-  `defineResource`'s `warm`. Changing what it warms needs a measurement
+  as it is, still filling `BACKTEST_CACHE` and `REGIME_VERDICT_CACHE`, into
+  the shell's `.ts` module in batch 2, and onto `warm` in batch 11, together
+  with the two reads it warms. Changing what it warms needs a measurement
   first.
 - **Not now: a drift check of the types against the server's OpenAPI.**
   STANDARDS §d names it as a future addition, but two things it needs are
@@ -369,7 +387,7 @@ The wiring around them was never shared, so each panel re-does it:
   its key's fields verbatim.
 - **A read is shown only for the key it was made for.** `useResource` carries
   the key with its data, so the shell's hand-written name check
-  (`PutLab.tsx:513-518`) becomes the hook's guarantee, with a Vitest case.
+  (`PutLab.tsx:513-518`) becomes the store's guarantee, with a Vitest case.
 
 ### Rollout
 
@@ -432,9 +450,12 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
      The rest of `client.ts` waits for batch 3, so this batch edits no line
      #212 or #214 edits. `ApiError` moves into `http.ts` too. Until batch 3,
      `client.ts` imports and re-exports it, so there is one class and every
-     existing `instanceof ApiError` still holds.
-   - **The hooks:** `shared/resource.ts`, `shared/useResource.ts` and
-     `shared/useAction.ts`, with node tests. This batch creates `shared/`.
+     existing `instanceof ApiError` still holds. The cut region defines every
+     type it uses (`BookDividendBasis` is its own, `client.ts:1296`), so
+     `api/book.ts` imports no type from `client.ts`.
+   - **The hooks:** `shared/resource.ts` (resources and the store), with
+     node tests, and the adapters `shared/useResource.ts` and
+     `shared/useAction.ts`. This batch creates `shared/`.
    - **The Book moves to `book/`** (`OverlayView`, `BookPlan`, `BookPlanBar`,
      `LumpBook`, `HoldSize`, `ModelPlan`, `PlanVerdict`, `planFormat`), and
      its three fetch effects move onto `useResource`.
@@ -468,8 +489,8 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
      `ApiError` and calls them at `:392-463` and in `prefetchCombo`
      (`:252`, `:257`), which rule 5 forbids in a `.tsx`. So the fetcher calls,
      the caches and the prefetch move into a `shell/*.ts` module, and the
-     shell's `.tsx` reads through it. The keys and the read logic stay as they
-     are.
+     shell's `.tsx` reads through it. The keys, the read logic and the
+     prefetch's `Map`s stay as they are.
      `ResourceState` moves to `shared/` (Decision 2). The Surface and Smile
      reads move onto `useResource` in batch 5; all the others, the two shared
      ones included, in batch 11.
@@ -517,9 +538,10 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
        Portfolio or Bake-off), `:28-32` and `e2e/book.spec.ts:84` match the
        hidden Workspace's note too. Each is scoped through the panel.
        `.pl-main` is today the single `role="tabpanel"`
-       (`PutLab.tsx:635`); with one panel per tab, the bounding boxes read at
-       `e2e/health.spec.ts:61` and `e2e/rail.spec.ts:67` match several, and
-       take the open panel instead.
+       (`PutLab.tsx:635`); with one panel per tab, the bounding box read at
+       `e2e/rail.spec.ts:67`, after a tab click, matches several and takes
+       the open panel instead. (`e2e/health.spec.ts:61` reads one too, but
+       clicks no tab first, so only one panel exists.)
      - The batch runs the whole suite and lists every other assertion the
        rule rescopes. **If one is in `bakeoff.spec.ts`, `ranking.spec.ts` or
        `strike-rule.spec.ts` (#212's and #214's files), the batch waits for
@@ -547,7 +569,9 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
      - `test_frontend_explained_headers.py`'s `WRAPPERS` and
        `test_the_wrappers_carry_the_concept_button` (`Th.tsx`);
      - the comment at `e2e/ranking.spec.ts:484` ("A tab round trip unmounts
-       the Workspace"), false since batch 2; its test stays.
+       the Workspace"), false since batch 2; its test stays;
+     - the mentions of `src/api/client.ts` at `frontend/README.md:67` and
+       `e2e/fixtures/mock-api.ts:31`.
    - It may be two PRs, the shared moves first, if one is too large to
      review.
    - `docs/STANDARDS.md` §c (`:122-123`) and §d (`:140-141`) name `api/` in
@@ -555,7 +579,7 @@ one updates that bullet in the same PR, as ADR 0037's batches do for `api/`.
      wherever the backend defines them, not only from `contracts/`. §d's
      drift check stays a future addition. `docs/STANDARDS.md:14`, which names
      `frontend/src/api/client.ts` as the typed API client, names `api/`
-     instead.
+     instead, and the end-state list at `:9` drops `frontend/src/types.ts`.
    - Guarded: `docs/STANDARDS.md`, `ARCHITECTURE.md`.
 
 **Batches 4 to 11 are one PR per surface.** Each moves its files to its
@@ -601,9 +625,13 @@ The last three wait for open PRs:
     `WorkspaceView` becomes the shell's composition of `screen/` and `tape/`.
     Every remaining shell read, `ACCURACY_CACHE` and `SIGNAL_STRIP_CACHE`
     included, moves onto `useResource`, and `useCachedResource` and
-    `ResourceState` are deleted (Decision 2). Deleting `ResourceState` edits
-    its importers in `regime/` and `bake-off/`, so batch 11 also waits for
-    batch 9 (and with it #214).
+    `ResourceState` are deleted (Decision 2). The prefetch moves onto
+    `warm` with the backtest and verdict reads; a new positive e2e shows that,
+    after `PREFETCH_DELAY_MS`, a click onto a prefetched combo sends no
+    `/api/putlab/backtest` request, and is mutation-checked (with the
+    prefetch disabled it must go red). Today only the negative case is pinned
+    (`e2e/strike-rule.spec.ts:143`, no prefetch in delta mode). Batch 11 waits
+    for the batches listed below.
     `test_frontend_explained_headers.py` names `Ledger.tsx`.
 
 And then:
@@ -616,6 +644,16 @@ And then:
     frontend section is rewritten to the end state. Guarded:
     `ARCHITECTURE.md`.
 
+**The wait graph.** "After" means landed (a PR: landed or closed).
+- 1 after 0; 2 after 1.
+- 3 after 2, #212 and #214.
+- 4 to 8 after 2, in any order, before or after 3.
+- 9 after 2 and #214. 10 after 2 and #212.
+- 11 after 4 (the `MarksChart` crossing), 5 (the Surface and Smile reads off
+  `useCachedResource`), 9 (`ResourceState`'s importers in `bake-off/`) and 10
+  (the Workspace composes `screen/`), and so after #212 and #214.
+- 12 after all the others.
+
 **While these batches land, no new read, cache or status union is added the
 old way.** Until batch 1 lands, a new read follows `ARCHITECTURE.md`'s "New
 Put Lab panel" row. From batch 1 on, it is a resource on `useResource`, or an
@@ -623,8 +661,11 @@ action on `useAction`, in its surface's folder if that folder exists.
 
 ## Consequences
 
-- **The page says why.** From batch 3, every failure shows the server's own
-  reason, which the server already writes for exactly that purpose.
+- **The page says why.** From batch 3, every `ApiError` carries the
+  server's own reason, which the server already writes for exactly that
+  purpose. The Portfolio and the Bake-off still rewrite it into a status-only
+  sentence until batches 8 and 9; `MarksChart` keeps its own wording for 404
+  and 422 by design (Decision 2).
 - **A failed read is a state the page shows,** never a spinner (B1). A
   migrated surface cannot regress into one, because the hook has no such
   state.
@@ -633,8 +674,8 @@ action on `useAction`, in its surface's folder if that folder exists.
   visited tab's DOM in the page.
 - **The boundaries are tested, not remembered.** `architecture.test.ts`
   enforces the import graph, and CI starts running oxlint and Vitest.
-- **The cost is review time and test churn.** Thirteen PRs (batches 0 to 12;
-  the Glossary rides with the Pitch). Seven change a backend test that reads
+- **The cost is review time and test churn.** Thirteen or fourteen PRs (batches 0 to
+  12, and batch 3 may split; the Glossary rides with the Pitch). Seven change a backend test that reads
   a frontend path, so none can be the cleanup agent's. Each is
   adversarially reviewed before its push. That review is the only reader the
   surface batches get, because they auto-merge on green. Batches 0, 1, 2, 3
