@@ -303,7 +303,8 @@ the Surface, `src/regime/`'s `RegimeView` for the Regime, which has no read of
 its own: it shows the shell's market-wide timeline and VIX reads and its
 accuracy read; `src/pitch/`'s `PitchView` for the Pitch and `src/glossary/`'s
 `GlossaryView` for the Glossary, neither of which makes a read, their pure
-helpers in `pitch/words.ts` and `glossary/groups.ts`),
+helpers in `pitch/words.ts`, `pitch/evidence.ts` (what the Pitch derives
+from its evidence) and `glossary/groups.ts`),
 else under `components/putlab/views/`, which the shell imports under the
 migration clause below (the Workspace's ranking strip
 sorts by fragility or by best return, `docs/adr/0028` 2026-10-11 amendment). `ParamRail` is the *only*
