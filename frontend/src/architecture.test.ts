@@ -21,9 +21,8 @@ import { describe, expect, test } from 'vitest'
  * folder may import from it only the shared leaves that have not reached
  * shared/ yet (SHARED_LEAVES), plus, for shell/ alone, any view whose surface
  * has not moved (components/putlab/views/). The root entry files (App.tsx,
- * main.tsx) are not a folder and may import components/, since App.tsx renders
- * the shell from there until batch 2 moves it. Until batch 3, api/client.ts is
- * exempt from rule 1.
+ * main.tsx) are held to the same: App.tsx renders the shell from shell/ since
+ * batch 2. Until batch 3, api/client.ts is exempt from rule 1.
  *
  * The test-file exemption is wider than the ADR's (which names rule 1 only):
  * api/http.test.ts imports vitest, which rule 2 read literally forbids, and
@@ -128,7 +127,7 @@ export function violations(files: Record<string, string>): string[] {
       // Migration clause: from components/, only the shared leaves (and, for shell/, the views).
       const allowed =
         SHARED_LEAVES.includes(imp.target!) || (folder === 'shell' && imp.target!.startsWith(SHELL_VIEWS))
-      if (to === 'components' && folder !== '' && !allowed) {
+      if (to === 'components' && !allowed) {
         found.push(`${at}; only shared leaves may be imported from components/ (migration clause)`)
       }
       // Rule 3.
@@ -171,8 +170,10 @@ describe('the real tree', () => {
     expect(paths).toContain('api/http.ts')
     expect(paths).toContain('book/OverlayView.tsx')
     expect(paths).toContain('shared/resource.ts')
-    // Each migrated folder's imports are seen: the parser finds the Book's.
+    expect(paths).toContain('shell/PutLab.tsx')
+    // Each migrated folder's imports are seen: the parser finds the Book's and the shell's.
     expect(importsOf('book/OverlayView.tsx', files['book/OverlayView.tsx']!).length).toBeGreaterThan(3)
+    expect(importsOf('shell/PutLab.tsx', files['shell/PutLab.tsx']!).length).toBeGreaterThan(8)
   })
 
   test('keeps the import graph', () => {
@@ -257,6 +258,10 @@ describe('migration clause: from components/, shared leaves only', () => {
     expect(violations({ 'book/A.tsx': "import { V } from '../components/putlab/views/RegimeView'" })).toHaveLength(1)
     expect(violations({ 'shared/a.ts': "import { V } from '../components/putlab/PutLab'" })).toHaveLength(1)
     expect(violations({ 'shell/S.tsx': "import { V } from '../components/putlab/views/WorkspaceView'" })).toEqual([])
+  })
+  test('a root file is held to the shared leaves too: the shell left components/ in batch 2', () => {
+    expect(violations({ 'App.tsx': "import { PutLab } from './components/putlab/PutLab'" })).toHaveLength(1)
+    expect(violations({ 'App.tsx': "import { PutLab } from './shell/PutLab'" })).toEqual([])
   })
   test('a leaf batch 2 moved to shared/ is no longer importable from components/', () => {
     expect(violations({ 'book/A.tsx': "import { StatK } from '../components/putlab/StatK'" })).toHaveLength(1)

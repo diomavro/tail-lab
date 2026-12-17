@@ -1,5 +1,5 @@
-import type { TabId } from './PutLab'
-import { deltaLabel, PUTLAB_TENORS, type PutLabControls } from './types'
+import type { TabId } from './tabs'
+import { deltaLabel, PUTLAB_TENORS, type PutLabControls } from '../components/putlab/types'
 
 // Which of the shared controls each tab reads. ParamRail renders exactly
 // these, and PutLab skips the rail on a tab whose list is empty.
@@ -10,7 +10,7 @@ import { deltaLabel, PUTLAB_TENORS, type PutLabControls } from './types'
 export type RailSection = 'universe' | 'notional' | 'strike' | 'delta' | 'tenor' | 'years'
 
 /** What each tab reads from the shared controls -- audited against the fetch
- *  keys in PutLab.tsx and the views' own reads. One state behind all of them,
+ *  keys in reads.ts and the views' own reads. One state behind all of them,
  *  so a strike set on one tab is the strike on the next. */
 export const RAIL: Record<TabId, readonly RailSection[]> = {
   // Backtest, sweep, verdict and prefetch read all five.

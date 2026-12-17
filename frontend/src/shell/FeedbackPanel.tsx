@@ -1,37 +1,34 @@
-import { useState } from 'react'
-import { submitFeedback, type FeedbackKind } from '../api/client'
-
-type SubmitState =
-  | { status: 'idle' }
-  | { status: 'submitting' }
-  | { status: 'success' }
-  | { status: 'error'; message: string }
+import { useState, type FormEvent } from 'react'
+import type { FeedbackKind } from '../api/client'
+import { useAction } from '../shared/useAction'
+import { sendFeedback } from './feedback'
 
 export function FeedbackPanel() {
   const [text, setText] = useState('')
   const [kind, setKind] = useState<FeedbackKind>('issue')
-  const [state, setState] = useState<SubmitState>({ status: 'idle' })
+  const [sent, send] = useAction(sendFeedback)
+  // The outcome the reader typed over: once they edit again, "Saved." or the
+  // error no longer describes the box, so it stops showing.
+  const [dismissed, setDismissed] = useState<typeof sent | null>(null)
+  const state = sent === dismissed ? ({ status: 'idle' } as const) : sent
+  // A send that lands clears the box, once per outcome (React's "information
+  // from previous renders" pattern, not an effect).
+  const [seen, setSeen] = useState(sent)
+  if (seen !== sent) {
+    setSeen(sent)
+    if (sent.status === 'ready') setText('')
+  }
 
   const handleTextChange = (value: string) => {
     setText(value)
-    if (state.status === 'success' || state.status === 'error') setState({ status: 'idle' })
+    if (state.status !== 'idle' && state.status !== 'loading') setDismissed(sent)
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
     const trimmed = text.trim()
     if (!trimmed) return
-    setState({ status: 'submitting' })
-    try {
-      await submitFeedback(trimmed, kind)
-      setText('')
-      setState({ status: 'success' })
-    } catch (err: unknown) {
-      setState({
-        status: 'error',
-        message: err instanceof Error ? err.message : String(err),
-      })
-    }
+    send({ text: trimmed, kind })
   }
 
   return (
@@ -42,7 +39,7 @@ export function FeedbackPanel() {
       <div className="pl-kicker" style={{ marginBottom: 8 }}>
         Feedback
       </div>
-      <form onSubmit={(e) => void handleSubmit(e)} className="pl-feedback-form">
+      <form onSubmit={handleSubmit} className="pl-feedback-form">
         <fieldset className="pl-feedback-kind">
           <label>
             <input
@@ -73,17 +70,17 @@ export function FeedbackPanel() {
           aria-label="Feedback"
           maxLength={4000}
           rows={2}
-          disabled={state.status === 'submitting'}
+          disabled={state.status === 'loading'}
         />
         <button
           type="submit"
           className="pl-btn pl-btn-secondary"
-          disabled={state.status === 'submitting' || !text.trim()}
+          disabled={state.status === 'loading' || !text.trim()}
         >
-          {state.status === 'submitting' ? 'Submitting…' : 'Send feedback'}
+          {state.status === 'loading' ? 'Submitting…' : 'Send feedback'}
         </button>
-        {state.status === 'success' && <p className="pl-micro">Saved.</p>}
-        {state.status === 'error' && (
+        {state.status === 'ready' && <p className="pl-micro">Saved.</p>}
+        {(state.status === 'error' || state.status === 'absent') && (
           <p className="pl-status pl-status-error" role="alert">
             {state.message}
           </p>

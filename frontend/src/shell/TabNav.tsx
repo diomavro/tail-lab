@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { TabId } from './PutLab'
-import { TABS } from './tabs'
+import { TABS, type TabId } from './tabs'
 
 /** Where the active tab sits from the row's left edge once scrolled to. */
 const NARROW_INSET_PX = 16

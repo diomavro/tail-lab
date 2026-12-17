@@ -1,4 +1,13 @@
-import type { TabId } from './PutLab'
+export type TabId =
+  | 'workspace'
+  | 'portfolio'
+  | 'book'
+  | 'bakeoff'
+  | 'regime'
+  | 'marks'
+  | 'surface'
+  | 'glossary'
+  | 'pitch'
 
 // Screen and Backtest are gone as separate tabs -- picking a name and reading
 // its result were on two tabs bridged by a ranking pinned above both, so the
