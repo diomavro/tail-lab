@@ -1802,6 +1802,46 @@ def test_each_memo_holds_its_bound_and_no_more(name: str, bound: int) -> None:
     assert (evicted, kept) == ("recomputed", "computed")
 
 
+#: The memos that were plain TTL dicts, with their TTLs. They stay plain TTL
+#: (never served past it): the Book's "at most one ingest old" holds only if
+#: an expired entry is recomputed in the caller, not served stale while a
+#: refresh runs (docs/adr/0037 Decision 3).
+_PLAIN_TTLS = {
+    "_BACKTEST_CACHE": 120.0,
+    "_SWEEP_CACHE": 120.0,
+    "_REGIME_VERDICT_CACHE": 120.0,
+    "_ACCURACY_CACHE": 120.0,
+    "_SURFACE_CACHE": 120.0,
+    "_PREVIEW_CACHE": 120.0,
+    "_REPLICATION_CACHE": 900.0,
+    "_OVERLAY_CACHE": 900.0,
+    "_BOOK_PLAN_CACHE": 900.0,
+    "_MODEL_PLAN_CACHE": 900.0,
+}
+
+
+@pytest.mark.parametrize(("name", "ttl"), _PLAIN_TTLS.items())
+def test_a_plain_ttl_memo_serves_until_its_ttl_and_never_stale_after(
+    monkeypatch: pytest.MonkeyPatch, name: str, ttl: float
+) -> None:
+    memo = getattr(putlab_routes, name)
+    now = [1000.0]
+    monkeypatch.setattr(memo, "_clock", lambda: now[0])
+    spawned: list[object] = []
+    monkeypatch.setattr(memo, "_spawn", spawned.append)
+    reset_all()
+    try:
+        memo.get(("probe",), lambda: "first")
+        now[0] += ttl - 1
+        held = memo.get(("probe",), lambda: "second")
+        now[0] += 2
+        expired = memo.get(("probe",), lambda: "third")
+    finally:
+        reset_all()
+    assert (held, expired) == ("first", "third")
+    assert spawned == []  # nothing refreshed in the background
+
+
 def test_model_plan_refuses_a_plan_with_no_starting_book(client: TestClient) -> None:
     """With no book the puts arm is a standalone put (the Workspace's job),
     and its time-weighted drawdown would read -100% for a sleeve that wins."""
@@ -2779,6 +2819,19 @@ def test_an_omitted_as_of_is_keyed_on_the_date_it_resolved_to(
         assert computes() == 2  # a new day is a new key
 
 
+def test_the_portfolio_resolves_its_body_date_on_the_apis_clock(
+    client: TestClient, clock_at: Callable[[dt.date], None]
+) -> None:
+    """Its as_of arrives in the body, so not through ``AsOfDep``; an omitted
+    one must still be the one clock's date."""
+    tomorrow = dt.datetime.now(dt.UTC).date() + dt.timedelta(days=1)
+    clock_at(tomorrow)
+    leg = {"asset": "spy", "moneyness_pct": 5, "tenor_weeks": 4, "weight": 1}
+    resp = client.post("/api/putlab/portfolio", json={"legs": [leg], "years": 1})
+    assert resp.status_code == 200
+    assert resp.json()["as_of"] == tomorrow.isoformat()
+
+
 def test_an_omitted_as_of_never_reads_a_later_partition(
     client: TestClient, clock_at: Callable[[dt.date], None]
 ) -> None:
@@ -2798,3 +2851,41 @@ def test_an_omitted_as_of_never_reads_a_later_partition(
     assert now.json()["n_cycles"] != future.json()["n_cycles"] or (
         now.json()["cycles"] != future.json()["cycles"]
     )
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/api/putlab/backtest",
+        "/api/putlab/sweep",
+        "/api/putlab/regime-verdict",
+        "/api/putlab/cadence",
+        "/api/putlab/data-quality",
+        "/api/putlab/accuracy",
+        "/api/putlab/surface",
+        "/api/putlab/strike-preview",
+    ],
+)
+def test_a_ticker_that_is_not_one_is_a_422_before_the_lake_is_asked(route: str) -> None:
+    """``AssetQuery`` on every route taking ``asset``: a path or an overlong
+    name is refused, never a lake path (accuracy and cadence answered such a
+    name with a 200 before)."""
+    asked: list[str] = []
+
+    class Untouchable:
+        """A store that records any read: FastAPI still builds the
+        dependency, but no route body may use it."""
+
+        def __getattr__(self, name: str) -> object:
+            asked.append(name)
+            raise AssertionError(name)
+
+    app.dependency_overrides[get_lake_store] = Untouchable
+    try:
+        for raw in ("../../outside", "nosuchticker"):
+            resp = TestClient(app).get(route, params={"asset": raw})
+            assert resp.status_code == 422, (route, raw)
+            assert resp.json()["detail"][0]["loc"] == ["query", "asset"]
+    finally:
+        app.dependency_overrides.pop(get_lake_store, None)
+    assert asked == []
