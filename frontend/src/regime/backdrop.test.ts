@@ -75,6 +75,26 @@ describe('timelineSummary', () => {
     expect(TIMELINE.segments.map((x) => x.start)).toEqual(before)
   })
 
+  test('a one-stretch history has a summary: its window is that stretch', () => {
+    const s = timelineSummary({ ...TIMELINE, segments: [seg('calm', '2026-08-03', '2026-08-21', 14)] })!
+    expect(s).not.toBeNull()
+    expect([s.first, s.last]).toEqual(['2026-08-03', '2026-08-21'])
+    expect(s.longest).toHaveLength(1)
+  })
+
+  test('stretches of equal length keep their date order in the ranking', () => {
+    const s = timelineSummary({
+      ...TIMELINE,
+      segments: [
+        seg('calm', '2022-01-03', '2022-03-31', 60),
+        seg('crisis', '2022-04-01', '2022-04-29', 20),
+        seg('elevated', '2022-05-02', '2022-07-29', 60),
+        seg('calm', '2022-08-01', '2022-10-28', 60),
+      ],
+    })!
+    expect(s.longest.map((x) => x.start)).toEqual(['2022-01-03', '2022-05-02', '2022-08-01', '2022-04-01'])
+  })
+
   test('a history shorter than five stretches lists them all', () => {
     const s = timelineSummary({ ...TIMELINE, segments: TIMELINE.segments.slice(0, 2) })!
     expect(s.longest).toHaveLength(2)
@@ -137,6 +157,14 @@ describe('residualSign: the sign is read off the numbers, never off which progra
     expect(residualSign({ calm: 0.01, crisis: 0 })).toEqual({ kind: 'mixed' })
   })
 
+  test('a zero in calm is not "positive in calm", so a zero-to-negative run is no flip', () => {
+    expect(residualSign({ calm: 0, crisis: -0.01 })).toEqual({ kind: 'mixed' })
+  })
+
+  test('a zero is not negative either, so it cannot make "every band negative" true', () => {
+    expect(residualSign({ calm: -0.01, crisis: 0 })).toEqual({ kind: 'mixed' })
+  })
+
   test('the flip needs both ends measured', () => {
     expect(residualSign({ calm: 0.01, elevated: -0.01 })).toEqual({ kind: 'mixed' })
   })
@@ -157,6 +185,9 @@ describe('residualNote: a card never calls a residual unmeasured while it is bei
   test('read, and the band has none (or the server had no answer)', () => {
     expect(residualNote('ready', undefined)).toBe('residual unmeasured')
     expect(residualNote('no-data', undefined)).toBe('residual unmeasured')
+  })
+  test('a residual of exactly zero was measured: it prints, it is not "unmeasured"', () => {
+    expect(residualNote('ready', 0)).toBe('+0.00%/yr residual')
   })
   test('read, with its sign', () => {
     expect(residualNote('ready', 0.0219)).toBe('+2.19%/yr residual')
