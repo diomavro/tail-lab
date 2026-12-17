@@ -28,14 +28,13 @@ from collections.abc import Mapping, Sequence
 from fastapi import APIRouter, HTTPException
 
 from tail_lab.api.auth import RequireToken
-from tail_lab.api.deps import LakeStoreDep, NowDep, QuarantineDep
+from tail_lab.api.deps import LakeStoreDep, NowDep, QuarantineDep, SettingsDep
 from tail_lab.api.schemas import (
     DeribitBookStatus,
     DeribitSnapshotRequest,
     DeribitSnapshotResponse,
     DeribitSnapshotStatus,
 )
-from tail_lab.config import get_settings
 from tail_lab.contracts.deribit_options import (
     DERIBIT_BOOKS,
     REFUSAL_MARKER,
@@ -70,18 +69,22 @@ def ingest_deribit_options(
     store: LakeStoreDep,
     blobs: QuarantineDep,
     now: NowDep,
+    settings: SettingsDep,
 ) -> DeribitSnapshotResponse:
     """Commit one Deribit book's capture. Auth first (unset 404, wrong 401),
     then the body's schema (422), then the book lookup (unknown 404), as on
     the chain route. A body that is not JSON at all is a 422 before auth:
-    FastAPI parses it before any dependency runs. ``now`` is the request's arrival, read before the lock."""
+    FastAPI parses it before any dependency runs. ``now`` is the request's
+    arrival, read before the lock."""
     book = DERIBIT_BOOKS.get(currency.upper())
     if book is None:
         raise HTTPException(status_code=404, detail=f"no Deribit book {currency!r}")
     records = [row.model_dump(mode="json") for row in body.rows]
     with _LOCKS[book.dataset]:
         try:
-            return _ingest(book, records, body.listed, store, blobs, now=now)
+            return _ingest(
+                book, records, body.listed, store, blobs, now=now, code_sha=settings.code_sha
+            )
         except DeribitRefusal as exc:
             log_event(_LOGGER, EVENT, dataset=book.dataset, refusal=exc.status, detail=exc.detail)
             raise HTTPException(
@@ -115,9 +118,9 @@ def _ingest(
     blobs: BlobStore,
     *,
     now: dt.datetime,
+    code_sha: str,
 ) -> DeribitSnapshotResponse:
     started = time.monotonic()
-    code_sha = get_settings().code_sha
     plan = plan_deribit_write(
         deribit_frame(records),
         currency=book.currency,

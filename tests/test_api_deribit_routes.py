@@ -95,8 +95,7 @@ def client(lake: Lake, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setitem(app.dependency_overrides, deps.get_lake_store, lambda: lake.store)
     monkeypatch.setitem(app.dependency_overrides, deps.get_quarantine_blobs, lambda: lake.blobs)
     _at(monkeypatch, NOW)
-    # The code_sha stamp still reads config's get_settings (ADR 0037 Decision 5).
-    monkeypatch.setattr(deribit_routes, "get_settings", lambda: _settings(None))
+    # One Settings for the gate and the code_sha stamp, as in a request.
     _token(monkeypatch, TOKEN)
     return TestClient(app, raise_server_exceptions=False)
 
@@ -473,8 +472,8 @@ def test_two_concurrent_posts_commit_once(lake: Lake, monkeypatch: pytest.Monkey
     """Both requests reach the date-D exists-check together (a barrier), so
     without the lock both see False and both write. With it, the second
     waits, the barrier times out harmlessly, and it answers already-captured."""
-    # A direct call, so no dependency runs: no gate, and the clock is passed in.
-    monkeypatch.setattr(deribit_routes, "get_settings", lambda: _settings(None))
+    # A direct call, so no dependency runs: no gate; the clock and the
+    # settings are passed in.
     barrier = threading.Barrier(2, timeout=1)
     real = lake.store.bronze_partition_exists
 
@@ -492,7 +491,12 @@ def test_two_concurrent_posts_commit_once(lake: Lake, monkeypatch: pytest.Monkey
 
     def call() -> None:
         out = deribit_routes.ingest_deribit_options(
-            "btc", request, store=lake.store, blobs=lake.blobs, now=NOW
+            "btc",
+            request,
+            store=lake.store,
+            blobs=lake.blobs,
+            now=NOW,
+            settings=_settings(None),
         )
         answers.append(out.committed)
 

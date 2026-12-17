@@ -27,14 +27,13 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 
 from tail_lab.api.auth import RequireToken
-from tail_lab.api.deps import AsOfDep, AssetQuery, LakeStoreDep, MemoryDep
+from tail_lab.api.deps import AsOfDep, AssetQuery, LakeStoreDep, MemoryDep, SettingsDep
 from tail_lab.api.schemas import (
     MemoryPriorArt,
     MemoryPriorArtSection,
     MemoryRecordResponse,
     RecordedRegime,
 )
-from tail_lab.config import get_settings
 from tail_lab.contracts.hypothesis import rule_spec_for
 from tail_lab.contracts.ohlcv import dataset_id
 from tail_lab.observability import log_event
@@ -68,6 +67,7 @@ def record_verdict(
     resolved: AsOfDep,
     store: LakeStoreDep,
     memory: MemoryDep,
+    settings: SettingsDep,
 ) -> MemoryRecordResponse:
     try:
         verdict = compute_regime_verdict(
@@ -126,7 +126,7 @@ def record_verdict(
         dividends=spec.dividends,
         ohlcv_snapshot=ohlcv_snap,
         dividend_snapshot=verdict.dividend_snapshot,
-        code_sha=get_settings().code_sha,
+        code_sha=settings.code_sha,
         verdict=verdict.verdict,
         n_recorded=len(recorded),
     )
