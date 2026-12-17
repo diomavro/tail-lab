@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { REGIMES } from './fixtures/putlab'
+import { ACCURACY, REGIMES } from './fixtures/putlab'
 import { mockPutLabApi } from './fixtures/mock-api'
 import { openPanel } from './panel'
 
@@ -92,6 +92,46 @@ test.describe('a residual is shown only for the strike and tenor it was measured
     expect(text).not.toContain('%/yr residual')
     expect(text).not.toContain('PPUT is the program nearest')
     expect(text).toContain('residual: measuring…')
+  })
+
+  test('the new strike’s residuals land, and a strike already read shows its own at once', async ({ page }) => {
+    await page.route(
+      (url) => url.pathname === '/api/putlab/accuracy' && url.searchParams.get('moneyness_pct') === '10',
+      (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ...ACCURACY,
+            model: {
+              ...ACCURACY.model,
+              reference: 'PPUT3M',
+              residual_by_regime: { calm: 0.0256, elevated: 0.029, crisis: 0.0289 },
+            },
+          }),
+        }),
+    )
+    await expect(openPanel(page).getByText('+2.19%/yr residual')).toBeVisible()
+    const strikes = rail(page).getByRole('radiogroup', { name: 'Strike presets' })
+    await strikes.getByText('10%').click()
+    await expect(openPanel(page).getByText('+2.56%/yr residual')).toBeVisible()
+    await expect(openPanel(page)).toContainText('PPUT3M is the program nearest the strike and tenor')
+    // Back to 5%, read already: its residuals, never "measuring" in between.
+    await strikes.getByText('5%', { exact: true }).click()
+    const text = (await openPanel(page).textContent()) ?? ''
+    expect(text).toContain('+2.19%/yr residual')
+    expect(text).not.toContain('measuring')
+  })
+
+  test('the new strike’s failure is shown, not "measuring" for ever (B1)', async ({ page }) => {
+    await page.route(
+      (url) => url.pathname === '/api/putlab/accuracy' && url.searchParams.get('moneyness_pct') === '10',
+      (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"boom"}' }),
+    )
+    await expect(openPanel(page).getByText('+2.19%/yr residual')).toBeVisible()
+    await rail(page).getByRole('radiogroup', { name: 'Strike presets' }).getByText('10%').click()
+    await expect(openPanel(page).getByRole('alert')).toContainText('The residuals could not be read:')
+    await expect(openPanel(page).getByText('residual not read (request failed)')).toHaveCount(3)
   })
 
   test('the previous strike’s failure', async ({ page }) => {
