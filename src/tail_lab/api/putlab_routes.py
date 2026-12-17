@@ -1370,14 +1370,15 @@ def _compute_hedge_overlay(store: LakeStore, resolved: dt.date) -> HedgeOverlayR
     except OverlayDataMissing as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     code_sha = get_settings().code_sha
-    log_event(logger, "api.putlab.hedge_overlay", **run.log_fields(code_sha=code_sha))
-    return HedgeOverlayResponse(
+    response = HedgeOverlayResponse(
         cboe_snapshot=run.cboe_snapshot_id,
         tiingo_snapshot=run.tiingo_snapshot_id,
         rates_snapshot=run.rates_snapshot_id,
         code_sha=code_sha,
         overlay=run.overlay,
     )
+    log_event(logger, "api.putlab.hedge_overlay", **run.log_fields(code_sha=code_sha))
+    return response
 
 
 @router.get("/api/putlab/book-plan")
@@ -1429,14 +1430,15 @@ def _compute_book_plan(
         )
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     code_sha = get_settings().code_sha
-    log_event(logger, "api.putlab.book_plan", **run.log_fields(code_sha=code_sha))
-    return BookPlanResponse(
+    response = BookPlanResponse(
         cboe_snapshot=run.cboe_snapshot_id,
         rates_snapshot=run.rates_snapshot_id,
         tiingo_snapshot=run.tiingo_snapshot_id,
         code_sha=code_sha,
         plan=run.plan,
     )
+    log_event(logger, "api.putlab.book_plan", **run.log_fields(code_sha=code_sha))
+    return response
 
 
 @router.get("/api/putlab/book-plan/model")
@@ -1506,10 +1508,11 @@ def _compute_model_plan(
         )
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     code_sha = get_settings().code_sha
-    log_event(logger, "api.putlab.book_plan_model", **run.log_fields(code_sha=code_sha))
-    return ModelPlanResponse(
+    response = ModelPlanResponse(
         cboe_snapshot=run.cboe_snapshot_id,
         vix_snapshot=run.vix_snapshot_id,
         code_sha=code_sha,
         plan=run.plan,
     )
+    log_event(logger, "api.putlab.book_plan_model", **run.log_fields(code_sha=code_sha))
+    return response
