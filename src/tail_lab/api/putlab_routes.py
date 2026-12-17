@@ -65,6 +65,7 @@ from tail_lab.research.accuracy import (
     AccuracyReport,
     compute_accuracy_report,
 )
+from tail_lab.research.backtest.benchmark import buy_and_hold, compute_backtest_vs_benchmark
 from tail_lab.research.backtest.contribution_plan import (
     COMPARATOR_KEYS,
     BookPlanResult,
@@ -98,11 +99,8 @@ from tail_lab.research.backtest.put_roll import (
     DEFAULT_RATE,
     MODEL_PRICED_MAX_MONEYNESS_PCT,
     PutBacktestResult,
-    annualized_return,
-    compute_put_backtest,
     load_asof_series,
     load_ohlcv_series,
-    price_snapshot_ids,
 )
 from tail_lab.research.backtest.quote_fills import panel_snapshot_id
 from tail_lab.research.backtest.ranking import BENCHMARK, UniverseRanking, rank_universe
@@ -495,36 +493,21 @@ def _compute_backtest(
     resolved: dt.date,
 ) -> PutBacktestResult:
     try:
-        result = compute_put_backtest(
+        result = compute_backtest_vs_benchmark(
             store,
             asset=asset,
             as_of=resolved,
             notional=notional,
             rule=rule,
             tenor_weeks=tenor_weeks,
-            lookback_years=years,
+            years=years,
         )
     except LookupError as exc:
         log_event(logger, "putlab.backtest.miss", asset=asset, as_of=resolved, reason=str(exc))
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except UnreachableDeltaError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # The S&P 500 buy-and-hold hurdle over the same window, so the tape can draw
-    # the horizon at which the annualized-so-far line crossed the market. The
-    # pure engine has no benchmark; the route fills it before caching, and
-    # cites the benchmark's snapshots beside the asset's whenever it read them.
-    _, benchmark_annualized = _benchmark_buy_and_hold(store, resolved, years)
-    try:
-        benchmark_ids = price_snapshot_ids(store, BENCHMARK, resolved)
-    except LookupError:
-        benchmark_ids = []  # no benchmark read, so none to cite
-    result = result.model_copy(
-        update={
-            "benchmark_annualized": benchmark_annualized,
-            "snapshot_ids": list(dict.fromkeys([*result.snapshot_ids, *benchmark_ids])),
-            "code_sha": get_settings().code_sha,
-        }
-    )
+    result = result.model_copy(update={"code_sha": get_settings().code_sha})
     _log_run(
         store,
         "putlab.backtest",
@@ -538,42 +521,9 @@ def _compute_backtest(
             "years": years,
             "notional": notional,
         },
-        outputs={
-            "n_cycles": result.n_cycles,
-            "roi_on_premium": result.roi_on_premium,
-            "net_pnl": result.net_pnl,
-            "q_source": result.q_source,
-            "sharpe_ratio": result.sharpe_ratio,
-            "benchmark_annualized": result.benchmark_annualized,
-        },
+        outputs=result.log_outputs(),
     )
     return result
-
-
-def _benchmark_buy_and_hold(
-    store: LakeStore, as_of: dt.date, years: float
-) -> tuple[float | None, float | None]:
-    """S&P 500 buy-and-hold ``(total, annualized)`` over the sweep's window.
-
-    Reads ``BENCHMARK``'s as-of price path, takes the trailing ``round(years*252)``
-    daily closes (the same lookback the roll trades over), and returns
-    ``last/first - 1`` and its geometric annualization. ``(None, None)`` if the
-    benchmark's history is missing or too short — the sweep still succeeds, the
-    heatmap just falls back to a two-way split at 0.
-    """
-    try:
-        prices, _ = load_asof_series(store, BENCHMARK, as_of)
-    except LookupError:
-        return None, None
-    window = prices.iloc[-round(years * 252) :]
-    if len(window) < 2:
-        return None, None
-    first = float(window.iloc[0])
-    last = float(window.iloc[-1])
-    if first <= 0.0:
-        return None, None
-    total = last / first - 1.0
-    return total, annualized_return(total, years)
 
 
 @router.get("/api/putlab/sweep")
@@ -617,14 +567,14 @@ def _compute_sweep(
         raise HTTPException(status_code=404, detail=f"no scorable window for {asset}")
     # The S&P 500 hurdle the heatmap colours against: buy-and-hold over the same
     # window, read once (not per cell). None if SPY history is missing as-of.
-    bench_total, bench_annualized = _benchmark_buy_and_hold(store, resolved, years)
+    benchmark = buy_and_hold(store, resolved, years)
     _log_run(
         store,
         "putlab.sweep",
         asset=asset,
         as_of=resolved,
         params={"notional": notional, "years": years},
-        outputs={"n_cells": len(cells), "benchmark_annualized": bench_annualized},
+        outputs={"n_cells": len(cells), "benchmark_annualized": benchmark.annualized},
     )
     return SweepResponse(
         asset=asset,
@@ -633,8 +583,8 @@ def _compute_sweep(
         lookback_years=years,
         cells=cells,
         benchmark_symbol=BENCHMARK,
-        benchmark_annualized=bench_annualized,
-        benchmark_total=bench_total,
+        benchmark_annualized=benchmark.annualized,
+        benchmark_total=benchmark.total,
         model_priced_max_moneyness_pct=MODEL_PRICED_MAX_MONEYNESS_PCT,
     )
 

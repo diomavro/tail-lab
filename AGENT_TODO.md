@@ -2948,6 +2948,30 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       `tests/test_research_name_coverage.py` to Tiingo.
       `tests/test_research_dividends.py` spies on
       `read_bronze_columns_as_of`, so it changes too.
+- [ ] **Most price-path citations still come from a second lookup
+      (2026-12-17, ADR 0037 batch 6.2; predates it).** `put_roll.price_snapshot_ids`
+      resolves the OHLCV and panel ids again after `load_asof_series` has
+      read them. If the cached resolve (45 s TTL) expires in between and the
+      re-resolve finds a partition ingested since, the result cites a
+      partition it did not read. Callers: `compute_put_backtest` (the
+      asset's own ids), `portfolio.py`, `ranking.py` and `walk_forward.py`.
+      The run log does the same: `_log_run` in `api/putlab_routes.py`
+      re-resolves `ohlcv_snapshot` and `price_prehistory_snapshot` for the
+      line, for every run it logs, rather than taking them from the result.
+      Separately, `quote_fills._panel_spot` takes the panel id from the
+      store's 45 s resolve cache and, on a memo miss, scans a relation it
+      resolves again, uncached. So the id can name whatever partition was
+      cached up to 45 s earlier, not only one resolved between the two
+      calls, and it can trail the scanned partition by more than one
+      ingest; the memo then stores that spot under the older id. The tape's
+      benchmark no longer does the first (`put_roll.load_asof_prices_cited`,
+      which `load_asof_series` now reads through); it still inherits the
+      second.
+      **Fix:** move the callers onto `load_asof_prices_cited`'s ids, outside
+      `walk_forward.py`'s frozen closure and after #212 lands for
+      `ranking.py`; have `_log_run` log the ids the result carries; give
+      `_panel_spot` one resolution for the id and the scan. The race test
+      pattern is in `tests/test_research_backtest_benchmark.py`.
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from
       `metric_screen`, and `_returns` from `ranking`. Make them public.

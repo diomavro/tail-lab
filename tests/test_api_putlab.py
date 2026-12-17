@@ -123,8 +123,9 @@ def test_backtest_cites_its_snapshots_and_the_running_code(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """docs/STANDARDS.md: the Workspace's headline result carries the bronze
-    snapshots it read -- the asset's own, then the SPY benchmark the route
-    reads for the hurdle -- and the deploy's code sha, in the payload."""
+    snapshots it read -- the asset's own, then the SPY benchmark read for the
+    hurdle (``research/backtest/benchmark.py``) -- and the deploy's code sha,
+    in the payload."""
     from tail_lab.config import Settings
 
     store = app.dependency_overrides[get_lake_store]()
@@ -173,9 +174,9 @@ def test_backtest_second_call_served_from_cache(
     assert first.status_code == 200
 
     def _boom(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("compute_put_backtest called on a cache hit")
+        raise AssertionError("compute_backtest_vs_benchmark called on a cache hit")
 
-    monkeypatch.setattr(putlab_routes, "compute_put_backtest", _boom)
+    monkeypatch.setattr(putlab_routes, "compute_backtest_vs_benchmark", _boom)
     second = client.get("/api/putlab/backtest", params=params)
     assert second.status_code == 200
     assert second.json() == first.json()
@@ -210,6 +211,7 @@ def test_backtest_emits_structured_run_log(client: TestClient, caplog) -> None:
     assert "ohlcv_snapshot=" in line  # bronze snapshot id read
     assert "code_sha=" in line
     assert "n_cycles=" in line and "roi_on_premium=" in line  # headline outputs
+    assert "benchmark_annualized=" in line  # the hurdle, from the research result
 
 
 def test_backtest_miss_is_logged(client: TestClient, caplog) -> None:
@@ -1357,17 +1359,19 @@ def test_surface_and_strike_preview_never_splice_the_panel(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both routes read OHLCV alone (their docstrings): a route switched to
-    the splicing reader would call ``with_panel_prehistory`` and fail here."""
+    the splicing reader would call ``with_panel_prehistory_cited`` (which
+    every splice, ``with_panel_prehistory`` included, goes through) and fail
+    here."""
     from tail_lab.research.backtest import put_roll, quote_fills
 
     calls: list[str] = []
-    real = quote_fills.with_panel_prehistory
+    real = quote_fills.with_panel_prehistory_cited
 
     def spy(*args: object, **kwargs: object) -> object:
         calls.append("spliced")
         return real(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(quote_fills, "with_panel_prehistory", spy)
+    monkeypatch.setattr(quote_fills, "with_panel_prehistory_cited", spy)
     store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
@@ -2447,13 +2451,13 @@ def test_a_leftover_moneyness_never_splits_or_changes_a_delta_answer(
     # ignored -- one compute, one cache entry -- and even an out-of-range
     # leftover never refuses the request.
     calls = {"n": 0}
-    real = putlab_routes.compute_put_backtest
+    real = putlab_routes.compute_backtest_vs_benchmark
 
     def counted(*args: object, **kwargs: object) -> object:
         calls["n"] += 1
         return real(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(putlab_routes, "compute_put_backtest", counted)
+    monkeypatch.setattr(putlab_routes, "compute_backtest_vs_benchmark", counted)
     a = {
         "asset": "spy",
         "strike_rule": "delta",
