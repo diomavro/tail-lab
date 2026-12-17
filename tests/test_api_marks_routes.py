@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from tail_lab.api import deps, marks_routes
 from tail_lab.api.main import app
+from tail_lab.api.memo import reset_all
 from tail_lab.lake.store import DeltaLakeStore
 
 AS_OF = "2026-01-02"
@@ -52,8 +53,7 @@ def client(store: DeltaLakeStore) -> Iterator[TestClient]:
 
 
 def _clear_memos() -> None:
-    marks_routes._PINNED.clear()
-    marks_routes._TODAY.clear()
+    reset_all()
 
 
 def test_serves_the_grid(client: TestClient) -> None:

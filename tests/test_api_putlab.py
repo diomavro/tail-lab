@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -16,9 +17,10 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from tail_lab.api import putlab_routes
+from tail_lab.api import deps, putlab_routes
+from tail_lab.api.deps import get_lake_store
 from tail_lab.api.main import app
-from tail_lab.api.putlab_routes import get_lake_store as putlab_get_lake_store
+from tail_lab.api.memo import RefreshingMemo, reset_all
 from tail_lab.contracts.ohlcv import dataset_id
 from tail_lab.contracts.options_expiry import dataset_id as options_expiry_dataset_id
 from tail_lab.lake.store import DeltaLakeStore
@@ -63,25 +65,14 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     _seed_ohlcv(store, "spy", today)
     _seed_vix(store, today)
     # The result caches are keyed by params + as_of only (not the store), so
-    # clear them: one test's compute must not be served to another test's
+    # empty them: one test's compute must not be served to another test's
     # (different) store, and the compute-path log assertions need a cache miss.
-    putlab_routes._LEADERBOARD_CACHE.clear()
-    putlab_routes._METRIC_SCREEN_CACHE.clear()
-    putlab_routes._SIGNAL_TEST_CACHE.clear()
-    putlab_routes._BACKTEST_CACHE.clear()
-    putlab_routes._SWEEP_CACHE.clear()
-    putlab_routes._REGIME_VERDICT_CACHE.clear()
-    putlab_routes._ACCURACY_CACHE.clear()
-    putlab_routes._REPLICATION_CACHE.clear()
-    putlab_routes._SURFACE_CACHE.clear()
-    putlab_routes._PREVIEW_CACHE.clear()
-    putlab_routes._OVERLAY_CACHE.clear()
-    putlab_routes._PLAN_CACHE.clear()
-    app.dependency_overrides[putlab_get_lake_store] = lambda: store
+    reset_all()
+    app.dependency_overrides[get_lake_store] = lambda: store
     try:
         yield TestClient(app)
     finally:
-        app.dependency_overrides.pop(putlab_get_lake_store, None)
+        app.dependency_overrides.pop(get_lake_store, None)
 
 
 def test_backtest_returns_full_result(client: TestClient) -> None:
@@ -136,7 +127,7 @@ def test_backtest_cites_its_snapshots_and_the_running_code(
     reads for the hurdle -- and the deploy's code sha, in the payload."""
     from tail_lab.config import Settings
 
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_ohlcv(store, "qqq", today)
     monkeypatch.setattr(putlab_routes, "get_settings", lambda: Settings(code_sha="abc1234"))
@@ -157,7 +148,7 @@ def test_backtest_cites_its_snapshots_and_the_running_code(
 
 def test_backtest_without_a_benchmark_cites_only_the_asset(client: TestClient) -> None:
     """No SPY snapshot as of the date: no hurdle was read, so none is cited."""
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     day = dt.datetime.now(dt.UTC).date() - dt.timedelta(days=30)
     _seed_ohlcv(store, "qqq", day)  # the fixture's spy snapshot is dated today
     body = client.get(
@@ -281,7 +272,7 @@ def test_sweep_benchmark_is_spy_buy_and_hold(client: TestClient) -> None:
     )
     body = resp.json()
     assert body["benchmark_symbol"] == "spy"
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     prices, _ = load_asof_series(store, "spy", dt.datetime.now(dt.UTC).date())
     window = prices.iloc[-round(years * 252) :]
     total = float(window.iloc[-1]) / float(window.iloc[0]) - 1.0
@@ -295,11 +286,11 @@ def test_sweep_benchmark_none_when_spy_absent(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
     today = dt.datetime.now(dt.UTC).date()
     _seed_ohlcv(store, "aapl", today)  # no SPY seeded
-    app.dependency_overrides[putlab_get_lake_store] = lambda: store
+    app.dependency_overrides[get_lake_store] = lambda: store
     try:
         body = TestClient(app).get("/api/putlab/sweep", params={"asset": "aapl", "years": 1}).json()
     finally:
-        app.dependency_overrides.pop(putlab_get_lake_store, None)
+        app.dependency_overrides.pop(get_lake_store, None)
     assert body["benchmark_symbol"] == "spy"
     assert body["benchmark_annualized"] is None
     assert body["benchmark_total"] is None
@@ -455,7 +446,9 @@ def test_the_daily_warm_rewarms_just_after_each_utc_midnight(
     its first visitor waits for the cold screen."""
     warms: list[object] = []
     sleeps: list[float] = []
-    monkeypatch.setattr(putlab_routes, "warm_leaderboard", warms.append)
+    monkeypatch.setattr(
+        putlab_routes, "warm_leaderboard", lambda store, *, now: warms.append(store)
+    )
     # Two reads per round: the schedule is taken before the warm, the sleep
     # measured after it (an instant warm here, so both reads agree).
     clock = iter(
@@ -475,6 +468,31 @@ def test_the_daily_warm_rewarms_just_after_each_utc_midnight(
     assert sleeps == [9 * 3600 + 60, 24 * 3600]
 
 
+def test_the_daily_warm_dates_each_warm_by_its_own_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One clock: the loop's ``now`` schedules the warms AND dates the keys
+    they fill, so a test (or a skewed clock) cannot warm one day on another's
+    schedule."""
+    handed: list[object] = []
+    monkeypatch.setattr(
+        putlab_routes, "warm_leaderboard", lambda _store, *, now: handed.append(now)
+    )
+
+    def clock() -> dt.datetime:
+        return dt.datetime(2026, 10, 8, 12, tzinfo=dt.UTC)
+
+    putlab_routes.warm_leaderboard_daily(
+        DeltaLakeStore(Path("unused")), now=clock, sleep=lambda _s: None, rounds=2
+    )
+    assert handed == [clock, clock]
+
+
+def test_the_warm_defaults_to_the_apis_one_clock() -> None:
+    import inspect
+
+    for warm in (putlab_routes.warm_leaderboard, putlab_routes.warm_leaderboard_daily):
+        assert inspect.signature(warm).parameters["now"].default is deps.get_now
+
+
 def test_a_warm_that_crosses_midnight_neither_skips_a_day_nor_drifts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -483,7 +501,7 @@ def test_a_warm_that_crosses_midnight_neither_skips_a_day_nor_drifts(
     from the read before it would wake later by the warm's length every day."""
     times = [dt.datetime(2026, 10, 8, 23, 50, tzinfo=dt.UTC)]
 
-    def slow_warm(_store: object) -> None:
+    def slow_warm(_store: object, *, now: object) -> None:
         times[0] = dt.datetime(2026, 10, 9, 0, 0, 30, tzinfo=dt.UTC)  # 10.5 min screen
 
     sleeps: list[float] = []
@@ -504,7 +522,7 @@ def test_a_warm_that_ends_past_the_next_warm_does_not_kill_the_thread(
     and that would end the daily warm thread for the life of the process."""
     times = [dt.datetime(2026, 10, 8, 23, 50, tzinfo=dt.UTC)]
 
-    def very_slow_warm(_store: object) -> None:
+    def very_slow_warm(_store: object, *, now: object) -> None:
         times[0] = dt.datetime(2026, 10, 9, 0, 5, tzinfo=dt.UTC)
 
     sleeps: list[float] = []
@@ -570,11 +588,10 @@ def test_a_ranking_warm_that_crosses_midnight_warms_the_new_days_bakeoff(
 ) -> None:
     """The date is read again before each warm, so a warm that crosses
     midnight warms the day readers are about to ask for."""
-    days = iter([dt.date(2026, 10, 8), dt.date(2026, 10, 9), dt.date(2026, 10, 10)])
-    monkeypatch.setattr(putlab_routes, "_resolve_as_of", lambda _as_of: next(days))
+    times = iter(dt.datetime(2026, 10, day, 23, 59, tzinfo=dt.UTC) for day in (8, 9, 10))
     calls: list[tuple[str, object]] = []
     _patch_warm_memos(monkeypatch, calls)
-    putlab_routes.warm_leaderboard(DeltaLakeStore(Path("unused")))
+    putlab_routes.warm_leaderboard(DeltaLakeStore(Path("unused")), now=lambda: next(times))
     assert calls == [
         ("leaderboard.get", (5.0, 4.0, 4.0, "2026-10-08")),
         ("bakeoff.get", (putlab_routes.ByMoneyness(5.0), 4.0, 4.0, 5, "2026-10-09")),
@@ -803,8 +820,7 @@ def test_ranking_and_bakeoff_never_screen_at_once(
     that handed `memo.get` its own compute would bypass the slot entirely."""
     slot = _RecordingLock()
     monkeypatch.setattr(putlab_routes, "_SCREEN_SLOT", slot)
-    putlab_routes._LEADERBOARD_CACHE.clear()
-    putlab_routes._METRIC_SCREEN_CACHE.clear()
+    reset_all()
     in_ranking, release, bakeoff_runs = threading.Event(), threading.Event(), []
 
     def slow_rank(*_a: object, **_k: object) -> object:
@@ -826,7 +842,7 @@ def test_ranking_and_bakeoff_never_screen_at_once(
     monkeypatch.setattr(putlab_routes, "rank_universe", slow_rank)
     monkeypatch.setattr(putlab_routes, "compare_metric_screens", fake_bakeoff)
     store = DeltaLakeStore(tmp_path)
-    app.dependency_overrides[putlab_get_lake_store] = lambda: store
+    app.dependency_overrides[get_lake_store] = lambda: store
     try:
         ranking = threading.Thread(
             target=putlab_routes._rank_cached,
@@ -873,8 +889,7 @@ def test_ranking_and_bakeoff_never_screen_at_once(
         )
     finally:
         app.dependency_overrides.clear()
-        putlab_routes._LEADERBOARD_CACHE.clear()
-        putlab_routes._METRIC_SCREEN_CACHE.clear()
+        reset_all()
 
 
 def test_metric_screen_returns_bakeoff(client: TestClient) -> None:
@@ -919,13 +934,13 @@ def test_metric_screen_404_without_vix(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
     today = dt.datetime.now(dt.UTC).date()
     _seed_ohlcv(store, "spy", today)  # OHLCV but deliberately no VIX
-    putlab_routes._METRIC_SCREEN_CACHE.clear()
-    app.dependency_overrides[putlab_get_lake_store] = lambda: store
+    reset_all()
+    app.dependency_overrides[get_lake_store] = lambda: store
     try:
         resp = TestClient(app).get("/api/putlab/metric-screen", params={"years": 1})
         assert resp.status_code == 404
     finally:
-        app.dependency_overrides.pop(putlab_get_lake_store, None)
+        app.dependency_overrides.pop(get_lake_store, None)
 
 
 def test_backtest_carries_spot(client: TestClient) -> None:
@@ -969,7 +984,7 @@ def test_regimes_seam_breach_is_a_500_not_a_silent_vix_fallback(
     """A broken archive/live seam is a data fault: it must surface as a 500, not
     as a 404 (a LookupError) or as quietly VIX-only labels. The healthy seam is
     the positive control."""
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     day = dt.date(2026, 1, 5)
     _seed_hy(store, "credit_archive", day, [dt.date(2025, 10, 31), dt.date(2025, 11, 3)])
     _seed_hy(store, "credit", day, [first_live_obs, first_live_obs + dt.timedelta(days=1)])
@@ -978,7 +993,7 @@ def test_regimes_seam_breach_is_a_500_not_a_silent_vix_fallback(
 
 
 def test_regimes_archive_without_live_hy_is_a_500(client: TestClient) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     _seed_hy(store, "credit_archive", dt.date(2026, 1, 5), [dt.date(2025, 11, 3)])
     resp = TestClient(app, raise_server_exceptions=False).get("/api/putlab/regimes")
     assert resp.status_code == 500
@@ -1021,11 +1036,11 @@ def test_cadence_prefers_a_live_snapshot_over_the_static_table(tmp_path: Path) -
         }
     )
     store.write_bronze(options_expiry_dataset_id("iwm"), today, df)
-    app.dependency_overrides[putlab_get_lake_store] = lambda: store
+    app.dependency_overrides[get_lake_store] = lambda: store
     try:
         resp = TestClient(app).get("/api/putlab/cadence", params={"asset": "iwm"})
     finally:
-        app.dependency_overrides.pop(putlab_get_lake_store, None)
+        app.dependency_overrides.pop(get_lake_store, None)
 
     assert resp.status_code == 200
     body = resp.json()
@@ -1040,7 +1055,7 @@ def test_accuracy_never_404s_even_with_nothing_to_report(client: TestClient) -> 
     reads as "no concerns"."""
     resp = client.get(
         "/api/putlab/accuracy",
-        params={"asset": "nosuchticker", "moneyness_pct": 5, "tenor_weeks": 4, "years": 1},
+        params={"asset": "zzzz", "moneyness_pct": 5, "tenor_weeks": 4, "years": 1},
     )
 
     assert resp.status_code == 200
@@ -1100,22 +1115,45 @@ def test_accuracy_tells_the_frontend_what_priced_the_result(client: TestClient) 
     assert cov["note"]
 
 
-def test_accuracy_is_cached_per_parameter_set(client: TestClient) -> None:
+def _counted(monkeypatch: pytest.MonkeyPatch, name: str) -> list[int]:
+    """Count the calls ``putlab_routes`` makes to its imported ``name``."""
+    calls: list[int] = []
+    real = getattr(putlab_routes, name)
+
+    def counted(*args: object, **kwargs: object) -> object:
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(putlab_routes, name, counted)
+    return calls
+
+
+def test_accuracy_is_cached_per_parameter_set(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _counted(monkeypatch, "compute_accuracy_report")
     params = {"asset": "spy", "moneyness_pct": 5, "tenor_weeks": 4, "years": 1}
     first = client.get("/api/putlab/accuracy", params=params).json()
-    assert putlab_routes._ACCURACY_CACHE
     assert client.get("/api/putlab/accuracy", params=params).json() == first
+    assert calls == [1]
+    client.get("/api/putlab/accuracy", params={**params, "years": 2})
+    assert calls == [1, 1]
 
 
-def test_a_lake_with_no_cboe_snapshot_caches_the_absent_residual(client: TestClient) -> None:
+def test_a_lake_with_no_cboe_snapshot_caches_the_absent_residual(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Rediscovering "there is no snapshot" by replaying 438 rolls on every
     request would be the slowest possible way to serve a null."""
-    client.get(
-        "/api/putlab/accuracy",
-        params={"asset": "spy", "moneyness_pct": 5, "tenor_weeks": 4, "years": 1},
-    )
-    assert putlab_routes._REPLICATION_CACHE
-    assert all(cached[1] == [] for cached in putlab_routes._REPLICATION_CACHE.values())
+    calls = _counted(monkeypatch, "compute_index_replication")
+    params = {"asset": "spy", "moneyness_pct": 5, "tenor_weeks": 4, "years": 1}
+    first = client.get("/api/putlab/accuracy", params=params).json()
+    assert first["model"]["reference"] is None  # no residual: nothing replicated
+    replayed = len(calls)
+    assert replayed == len(putlab_routes.RESIDUAL_PROGRAMS)  # each tried, and each absent
+    # Another parameter set misses the report memo but not the replication's.
+    client.get("/api/putlab/accuracy", params={**params, "years": 2})
+    assert len(calls) == replayed
 
 
 def test_sweep_tells_the_client_where_the_pricer_stops_being_trustworthy(
@@ -1273,7 +1311,7 @@ def _seed_chain(store: DeltaLakeStore, ingest_date: dt.date) -> None:
 def test_surface_serves_implied_side_with_refused_realised_and_provenance(
     client: TestClient,
 ) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
     resp = client.get(
@@ -1294,17 +1332,17 @@ def test_surface_serves_implied_side_with_refused_realised_and_provenance(
 
 
 def test_surface_404s_without_a_chain_or_a_listed_name(client: TestClient) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     params = {"asset": "spy", "as_of": today.isoformat()}
     assert client.get("/api/putlab/surface", params=params).status_code == 404
     _seed_chain(store, today)
-    putlab_routes._SURFACE_CACHE.clear()
+    reset_all()
     assert client.get("/api/putlab/surface", params={**params, "asset": "qqq"}).status_code == 404
 
 
 def test_surface_never_reads_the_optionsdx_panel(client: TestClient) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
     seen: list[str] = []
@@ -1330,7 +1368,7 @@ def test_surface_and_strike_preview_never_splice_the_panel(
         return real(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(quote_fills, "with_panel_prehistory", spy)
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
     for path, params in (
@@ -1370,7 +1408,7 @@ def test_hedge_overlay_404s_without_a_cboe_snapshot(client: TestClient) -> None:
 def test_hedge_overlay_carries_its_snapshot_and_logs_each_verdict(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_cboe(store, today)
 
@@ -1424,7 +1462,11 @@ def test_hedge_overlay_carries_its_snapshot_and_logs_each_verdict(
     assert "PPUT_cole_unavailable=" in line
     assert "VXTH_missing=" in line
     assert "cole" in body["overlay"]["programs"][0]["unavailable"]
-    assert putlab_routes._OVERLAY_CACHE
+    # Memoised: a repeat read is served, not rebuilt (it would log again).
+    caplog.clear()
+    with caplog.at_level("INFO", logger="tail_lab"):
+        assert client.get("/api/putlab/hedge-overlay").json() == body
+    assert "api.putlab.hedge_overlay" not in caplog.text
 
 
 def _seed_dividends(store: DeltaLakeStore, ingest_date: dt.date, *, rates: bool) -> None:
@@ -1444,7 +1486,7 @@ def _seed_dividends(store: DeltaLakeStore, ingest_date: dt.date, *, rates: bool)
 def test_hedge_overlay_on_measured_dividends_cites_them_and_sizes_the_hedge(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_cboe(store, today)
     _seed_dividends(store, today, rates=True)
@@ -1472,7 +1514,7 @@ def test_hedge_overlay_on_measured_dividends_cites_them_and_sizes_the_hedge(
 def test_hedge_overlay_without_rates_withholds_the_size_and_says_why(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_cboe(store, today)
     _seed_dividends(store, today, rates=False)
@@ -1499,12 +1541,12 @@ def test_hedge_overlay_lets_a_store_bug_fail_loudly(error: Exception) -> None:
         def bronze_snapshot_id(self, dataset: str, as_of: dt.date) -> str:
             raise LookupError(dataset)
 
-    putlab_routes._OVERLAY_CACHE.clear()
-    app.dependency_overrides[putlab_get_lake_store] = lambda: BrokenStore()
+    reset_all()
+    app.dependency_overrides[get_lake_store] = lambda: BrokenStore()
     try:
         resp = TestClient(app, raise_server_exceptions=False).get("/api/putlab/hedge-overlay")
     finally:
-        app.dependency_overrides.pop(putlab_get_lake_store, None)
+        app.dependency_overrides.pop(get_lake_store, None)
     assert resp.status_code == 500
 
 
@@ -1513,7 +1555,7 @@ def test_hedge_overlay_logs_an_undefined_ratio_as_undefined_not_absent(
 ) -> None:
     """log_event drops None, so a missing risk-adjusted verdict would vanish
     from the run record instead of reading as undefined (STANDARDS §f)."""
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     _seed_cboe(store, dt.datetime.now(dt.UTC).date())
     real = putlab_routes.compute_hedge_overlay
 
@@ -1561,7 +1603,7 @@ def test_book_plan_rejects_a_bad_request(
 def test_book_plan_carries_provenance_and_logs_the_verdict(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     _seed_cboe(store, dt.datetime.now(dt.UTC).date())
     with caplog.at_level("INFO", logger="tail_lab"):
         resp = client.get(
@@ -1587,13 +1629,20 @@ def test_book_plan_carries_provenance_and_logs_the_verdict(
         "dividend_yield=0.019",
     ):
         assert field in line, field
-    assert putlab_routes._PLAN_CACHE
+    # Memoised: a repeat read is served, not rebuilt (it would log again).
+    caplog.clear()
+    with caplog.at_level("INFO", logger="tail_lab"):
+        again = client.get(
+            "/api/putlab/book-plan", params={"horizon_years": 1, "monthly": 100, "e0": 1000}
+        )
+    assert again.json() == body
+    assert "book_plan" not in caplog.text
 
 
 def test_book_plan_on_measured_dividends_cites_tiingo_and_logs_both_legs(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_cboe(store, today)
     _seed_dividends(store, today, rates=True)
@@ -1611,7 +1660,7 @@ def test_book_plan_on_measured_dividends_cites_tiingo_and_logs_both_legs(
 def test_book_plan_refuses_t_bills_inside_a_200_until_rates_exist(client: TestClient) -> None:
     """A comparator the lake cannot offer is a value the page shows, not an
     error that blanks the whole tab."""
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     _seed_cboe(store, dt.datetime.now(dt.UTC).date())
     resp = client.get("/api/putlab/book-plan", params={"comparator": "bills", "horizon_years": 1})
     assert resp.status_code == 200
@@ -1640,7 +1689,7 @@ def test_model_plan_404s_without_spx(client: TestClient) -> None:
 def test_model_plan_carries_its_error_bar_and_logs_it(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     _seed_cboe(store, dt.datetime.now(dt.UTC).date())  # SPX; the fixture already has VIX
     with caplog.at_level("INFO", logger="tail_lab"):
         resp = client.get(
@@ -1673,7 +1722,7 @@ def test_book_plan_refuses_absurd_amounts_before_the_solver(
 
 def test_a_window_of_days_is_a_refusal_inside_a_200_not_a_500(client: TestClient) -> None:
     """A start one day before as_of used to meet the IRR bracket and crash."""
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_cboe(store, today)
     first_of_month = today.replace(day=1)
@@ -1697,7 +1746,7 @@ def test_book_plan_logs_its_start_and_its_404s(
         assert client.get("/api/putlab/book-plan").status_code == 404
     refused = next(r.getMessage() for r in caplog.records if "refused_404=" in r.getMessage())
     assert "program=PPUT" in refused and "start=default" in refused
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     _seed_cboe(store, dt.datetime.now(dt.UTC).date())
     caplog.clear()
     with caplog.at_level("INFO", logger="tail_lab"):
@@ -1706,14 +1755,92 @@ def test_book_plan_logs_its_start_and_its_404s(
     assert "start=default" in line
 
 
-def test_the_plan_cache_starts_over_instead_of_growing_per_keystroke(client: TestClient) -> None:
-    putlab_routes._PLAN_CACHE.clear()
-    for i in range(putlab_routes._PLAN_CACHE_MAX + 5):
-        putlab_routes._PLAN_CACHE[(i,)] = (0.0, None)
-    store = app.dependency_overrides[putlab_get_lake_store]()
-    _seed_cboe(store, dt.datetime.now(dt.UTC).date())
-    client.get("/api/putlab/book-plan", params={"horizon_years": 1, "comparator": "cash"})
-    assert len(putlab_routes._PLAN_CACHE) == 1
+#: Every putlab memo's bound. Plan inputs, strikes and tenors are free numbers
+#: and tickers are typed, so an unbounded memo grows per keystroke on a 1 GB VM;
+#: too small a bound evicts the working set (the cockpit's seven-combo
+#: prefetch, a day's screens) and recomputes it. Changing one is a memory
+#: decision, made here on purpose.
+_MEMO_BOUNDS = {
+    "_LEADERBOARD_CACHE": 64,
+    "_METRIC_SCREEN_CACHE": 32,
+    "_SIGNAL_TEST_CACHE": 16,
+    "_BACKTEST_CACHE": 24,
+    "_REGIME_VERDICT_CACHE": 64,
+    "_SWEEP_CACHE": 16,
+    "_REPLICATION_CACHE": 8,
+    "_ACCURACY_CACHE": 32,
+    "_SURFACE_CACHE": 32,
+    "_PREVIEW_CACHE": 32,
+    "_OVERLAY_CACHE": 8,
+    "_BOOK_PLAN_CACHE": 128,
+    "_MODEL_PLAN_CACHE": 128,
+}
+
+
+def test_every_putlab_memo_is_listed_with_its_bound() -> None:
+    memos = {
+        name for name, value in vars(putlab_routes).items() if isinstance(value, RefreshingMemo)
+    }
+    assert memos == set(_MEMO_BOUNDS)
+
+
+@pytest.mark.parametrize(("name", "bound"), _MEMO_BOUNDS.items())
+def test_each_memo_holds_its_bound_and_no_more(name: str, bound: int) -> None:
+    """Past the bound the oldest-computed entry goes, and only it. The plan
+    memos replaced a shared cache that started over at 256 entries; the two
+    bounds together hold no more than it could."""
+    memo = getattr(putlab_routes, name)
+    reset_all()
+    try:
+        for i in range(bound + 1):
+            memo.get(("probe", i), lambda: "computed")
+        evicted = memo.get(("probe", 0), lambda: "recomputed")
+        # The re-store just evicted probe 1, the oldest left; probe 2 is
+        # still held at exactly the bound.
+        kept = memo.get(("probe", 2), lambda: "recomputed")
+    finally:
+        reset_all()
+    assert (evicted, kept) == ("recomputed", "computed")
+
+
+#: The memos that were plain TTL dicts, with their TTLs. They stay plain TTL
+#: (never served past it): the Book's "at most one ingest old" holds only if
+#: an expired entry is recomputed in the caller, not served stale while a
+#: refresh runs (docs/adr/0037 Decision 3).
+_PLAIN_TTLS = {
+    "_BACKTEST_CACHE": 120.0,
+    "_SWEEP_CACHE": 120.0,
+    "_REGIME_VERDICT_CACHE": 120.0,
+    "_ACCURACY_CACHE": 120.0,
+    "_SURFACE_CACHE": 120.0,
+    "_PREVIEW_CACHE": 120.0,
+    "_REPLICATION_CACHE": 900.0,
+    "_OVERLAY_CACHE": 900.0,
+    "_BOOK_PLAN_CACHE": 900.0,
+    "_MODEL_PLAN_CACHE": 900.0,
+}
+
+
+@pytest.mark.parametrize(("name", "ttl"), _PLAIN_TTLS.items())
+def test_a_plain_ttl_memo_serves_until_its_ttl_and_never_stale_after(
+    monkeypatch: pytest.MonkeyPatch, name: str, ttl: float
+) -> None:
+    memo = getattr(putlab_routes, name)
+    now = [1000.0]
+    monkeypatch.setattr(memo, "_clock", lambda: now[0])
+    spawned: list[object] = []
+    monkeypatch.setattr(memo, "_spawn", spawned.append)
+    reset_all()
+    try:
+        memo.get(("probe",), lambda: "first")
+        now[0] += ttl - 1
+        held = memo.get(("probe",), lambda: "second")
+        now[0] += 2
+        expired = memo.get(("probe",), lambda: "third")
+    finally:
+        reset_all()
+    assert (held, expired) == ("first", "third")
+    assert spawned == []  # nothing refreshed in the background
 
 
 def test_model_plan_refuses_a_plan_with_no_starting_book(client: TestClient) -> None:
@@ -1723,7 +1850,7 @@ def test_model_plan_refuses_a_plan_with_no_starting_book(client: TestClient) -> 
 
 
 def test_model_plan_cache_keys_on_every_input(client: TestClient) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     _seed_cboe(store, dt.datetime.now(dt.UTC).date())
     base = {
         "horizon_years": 1,
@@ -1768,16 +1895,7 @@ def test_model_plan_logs_its_404s_with_inputs(
 def _clear_putlab_caches() -> None:
     from tail_lab.research import dividends
 
-    for cache in (
-        putlab_routes._LEADERBOARD_CACHE,
-        putlab_routes._METRIC_SCREEN_CACHE,
-        putlab_routes._SIGNAL_TEST_CACHE,
-        putlab_routes._BACKTEST_CACHE,
-        putlab_routes._SWEEP_CACHE,
-        putlab_routes._REGIME_VERDICT_CACHE,
-        putlab_routes._SURFACE_CACHE,
-    ):
-        cache.clear()
+    reset_all()
     dividends._memo.clear()
 
 
@@ -1788,7 +1906,7 @@ def _before_and_after_dividends(
 
     _clear_putlab_caches()
     before = call()
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     seed_tiingo_eod(store, ["spy"], day or dt.datetime.now(dt.UTC).date(), annual_yield=0.06)
     _clear_putlab_caches()
     return before, call()
@@ -1886,7 +2004,7 @@ def test_roll_schedule_quotes_the_premium_with_dividends(client: TestClient) -> 
 def test_surface_uses_the_names_own_yield_and_says_where_it_came_from(
     client: TestClient,
 ) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
     params = {"asset": "spy", "moneyness_pct": 7, "as_of": today.isoformat()}
@@ -1913,7 +2031,7 @@ def test_surface_says_a_stale_yield_is_stale_and_asks_for_a_refresh(
     # the page, not pass for a fresh measurement.
     from tests.test_research_dividends import seed_tiingo_eod
 
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
     _clear_putlab_caches()
@@ -2113,7 +2231,7 @@ def test_signal_test_and_its_per_name_route_share_one_compute(
     assert two.json()["symbol"] == "msft"
     assert len(calls) == 1
     # The other way round, from cold: a name first, then the whole.
-    putlab_routes._SIGNAL_TEST_CACHE.clear()
+    reset_all()
     assert client.get("/api/putlab/signal-test/aapl").status_code == 200
     assert client.get("/api/putlab/signal-test").status_code == 200
     assert len(calls) == 2
@@ -2146,7 +2264,7 @@ def test_signal_test_recomputes_for_other_parameters_and_hands_them_down(
     assert calls[0]["rule"] == putlab_routes.ByDelta(0.10)
     assert (calls[1]["top_k"], calls[2]["tenor_weeks"], calls[3]["signal_years"]) == (3, 2.0, 2.0)
     assert calls[4]["as_of"] == dt.date(2026, 1, 2)
-    putlab_routes._SIGNAL_TEST_CACHE.clear()
+    reset_all()
     assert (
         client.get(
             "/api/putlab/signal-test", params={"strike_rule": "moneyness", "moneyness_pct": 7}
@@ -2251,7 +2369,7 @@ def test_every_pricing_route_logs_the_dividend_snapshot_it_priced_with(
     # must name the data version -- including the dividend basis.
     from tests.test_research_dividends import seed_tiingo_eod
 
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
     seed_tiingo_eod(store, ["spy"], today)
@@ -2294,7 +2412,7 @@ def test_a_memoised_ranking_never_logs_a_snapshot_it_did_not_price_with(
     grid = {"moneyness_pct": 5, "tenor_weeks": 4, "years": 1}
     client.get("/api/putlab/leaderboard", params=grid)
     seed_tiingo_eod(
-        app.dependency_overrides[putlab_get_lake_store](), ["spy"], dt.datetime.now(dt.UTC).date()
+        app.dependency_overrides[get_lake_store](), ["spy"], dt.datetime.now(dt.UTC).date()
     )
     caplog.clear()
     served = client.get("/api/putlab/leaderboard", params=grid).json()
@@ -2445,7 +2563,7 @@ def test_metric_screen_by_delta_states_its_rule(client: TestClient) -> None:
 
 
 def test_strike_preview_shows_the_model_and_the_market_strike(client: TestClient) -> None:
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     _seed_chain(store, today)
     body = client.get(
@@ -2531,7 +2649,7 @@ def test_strike_preview_strikes_on_the_measured_yield_and_the_backtests_rate(
     from tail_lab.research.backtest.strike_rule import ByDelta
     from tests.test_research_dividends import seed_tiingo_eod
 
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     seed_tiingo_eod(store, ["spy"], today, annual_yield=0.06)
     dividends._memo.clear()
@@ -2579,7 +2697,7 @@ def test_a_delta_no_strike_can_reach_is_refused_not_a_server_error(
     from tail_lab.research import dividends
     from tests.test_research_dividends import seed_tiingo_eod
 
-    store = app.dependency_overrides[putlab_get_lake_store]()
+    store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     seed_tiingo_eod(store, ["spy"], today, annual_yield=0.8)
     dividends._memo.clear()
@@ -2633,3 +2751,280 @@ def test_the_sizing_log_carries_the_drawdown_bound_values() -> None:
     fields = dict(_sizing_fields(unattainable))
     assert (fields["rck_interval"], fields["w_rck"]) == ("none", "none")
     assert fields["rck_meets"] is False
+
+
+# --- The as-of a memo is keyed on (docs/adr/0037, "Point-in-time rules") ---
+
+
+@pytest.fixture
+def clock_at() -> Iterator[Callable[[dt.date], None]]:
+    """Set the API's one clock to noon UTC on a date."""
+
+    def set_day(day: dt.date) -> None:
+        noon = dt.datetime.combine(day, dt.time(12), tzinfo=dt.UTC)
+        app.dependency_overrides[deps.get_now] = lambda: noon
+
+    try:
+        yield set_day
+    finally:
+        app.dependency_overrides.pop(deps.get_now, None)
+
+
+@pytest.mark.parametrize(
+    ("route", "params", "memo"),
+    [
+        ("/api/putlab/backtest", {"asset": "spy", "years": 1}, "backtest"),
+        ("/api/putlab/sweep", {"asset": "spy", "years": 1}, "sweep"),
+        ("/api/putlab/regime-verdict", {"asset": "spy", "years": 1}, "regime_verdict"),
+        ("/api/putlab/accuracy", {"asset": "spy", "years": 1}, "accuracy"),
+        ("/api/putlab/accuracy", {"asset": "spy", "years": 1}, "replication"),
+        ("/api/putlab/strike-preview", {"asset": "spy"}, "strike_preview"),
+        ("/api/putlab/surface", {"asset": "spy"}, "surface"),
+        ("/api/putlab/hedge-overlay", {}, "overlay"),
+        ("/api/putlab/book-plan", {"horizon_years": 1, "comparator": "cash"}, "plan.book"),
+        ("/api/putlab/book-plan/model", {"horizon_years": 1}, "plan.model"),
+        ("/api/putlab/leaderboard", {"years": 1}, "leaderboard"),
+        ("/api/putlab/metric-screen", {"years": 1, "top_k": 2}, "metric_screen"),
+        ("/api/putlab/signal-test", {"signal_years": 1}, "signal_test"),
+    ],
+)
+def test_an_omitted_as_of_is_keyed_on_the_date_it_resolved_to(
+    client: TestClient,
+    clock_at: Callable[[dt.date], None],
+    caplog: pytest.LogCaptureFixture,
+    route: str,
+    params: dict[str, object],
+    memo: str,
+) -> None:
+    """A key built before resolution (``None``) would serve one day's answer
+    on the next, and miss on an explicit as_of of the same day."""
+    store = app.dependency_overrides[get_lake_store]()
+    today = dt.datetime.now(dt.UTC).date()
+    _seed_chain(store, today)
+    _seed_cboe(store, today)
+
+    def computes() -> int:
+        return sum(
+            f"memo={memo} " in r.getMessage() and "memo.compute_start" in r.getMessage()
+            for r in caplog.records
+        )
+
+    with caplog.at_level("INFO", logger="tail_lab.api.memo"):
+        clock_at(today)
+        assert client.get(route, params=params).status_code == 200
+        assert computes() == 1
+        assert client.get(route, params={**params, "as_of": today.isoformat()}).status_code == 200
+        assert computes() == 1  # the same key: the date it resolved to
+        clock_at(today + dt.timedelta(days=1))
+        assert client.get(route, params=params).status_code == 200
+        assert computes() == 2  # a new day is a new key
+
+
+def test_the_portfolio_resolves_its_body_date_on_the_apis_clock(
+    client: TestClient, clock_at: Callable[[dt.date], None]
+) -> None:
+    """Its as_of arrives in the body, so not through ``AsOfDep``; an omitted
+    one must still be the one clock's date."""
+    tomorrow = dt.datetime.now(dt.UTC).date() + dt.timedelta(days=1)
+    clock_at(tomorrow)
+    leg = {"asset": "spy", "moneyness_pct": 5, "tenor_weeks": 4, "weight": 1}
+    resp = client.post("/api/putlab/portfolio", json={"legs": [leg], "years": 1})
+    assert resp.status_code == 200
+    assert resp.json()["as_of"] == tomorrow.isoformat()
+
+
+def test_an_omitted_as_of_never_reads_a_later_partition(
+    client: TestClient, clock_at: Callable[[dt.date], None]
+) -> None:
+    """The resolution moved into ``AsOfDep``: with the clock on ``today``, a
+    partition ingested after it must stay invisible."""
+    store = app.dependency_overrides[get_lake_store]()
+    today = dt.datetime.now(dt.UTC).date()
+    later = today + dt.timedelta(days=3)
+    _seed_ohlcv(store, "spy", later, n=330)  # a different series, ingested later
+    params = {"asset": "spy", "years": 1}
+    future = client.get("/api/putlab/backtest", params={**params, "as_of": later.isoformat()})
+    clock_at(today)
+    now = client.get("/api/putlab/backtest", params=params)
+    assert (future.status_code, now.status_code) == (200, 200)
+    assert now.json()["as_of"] == today.isoformat()
+    assert now.json()["snapshot_ids"] != future.json()["snapshot_ids"]
+    assert now.json()["n_cycles"] != future.json()["n_cycles"] or (
+        now.json()["cycles"] != future.json()["cycles"]
+    )
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/api/putlab/backtest",
+        "/api/putlab/sweep",
+        "/api/putlab/regime-verdict",
+        "/api/putlab/cadence",
+        "/api/putlab/data-quality",
+        "/api/putlab/accuracy",
+        "/api/putlab/surface",
+        "/api/putlab/strike-preview",
+    ],
+)
+def test_a_ticker_that_is_not_one_is_a_422_before_the_lake_is_asked(route: str) -> None:
+    """``AssetQuery`` on every route taking ``asset``: a path or an overlong
+    name is refused, never a lake path (accuracy and cadence answered such a
+    name with a 200 before)."""
+    asked: list[str] = []
+
+    class Untouchable:
+        """A store that records any read: FastAPI still builds the
+        dependency, but no route body may use it."""
+
+        def __getattr__(self, name: str) -> object:
+            asked.append(name)
+            raise AssertionError(name)
+
+    app.dependency_overrides[get_lake_store] = Untouchable
+    try:
+        for raw in ("../../outside", "nosuchticker"):
+            resp = TestClient(app).get(route, params={"asset": raw})
+            assert resp.status_code == 422, (route, raw)
+            assert resp.json()["detail"][0]["loc"] == ["query", "asset"]
+    finally:
+        app.dependency_overrides.pop(get_lake_store, None)
+    assert asked == []
+
+
+#: Every putlab_routes read that takes an as-of: (method, path, params).
+_AS_OF_ROUTES: list[tuple[str, str, dict[str, object]]] = [
+    ("GET", "/api/putlab/backtest", {"asset": "spy", "years": 1}),
+    ("GET", "/api/putlab/sweep", {"asset": "spy", "years": 1}),
+    ("GET", "/api/putlab/regime-verdict", {"asset": "spy", "years": 1}),
+    ("GET", "/api/putlab/cadence", {"asset": "spy"}),
+    ("GET", "/api/putlab/regimes", {}),
+    ("GET", "/api/putlab/data-quality", {"asset": "spy"}),
+    ("GET", "/api/putlab/accuracy", {"asset": "spy", "years": 1}),
+    ("POST", "/api/putlab/portfolio", {}),
+    ("GET", "/api/putlab/roll-schedule", {"years": 1, "top_k": 3}),
+    ("GET", "/api/putlab/roll-schedule/marked", {"years": 1, "top_k": 3}),
+    ("GET", "/api/putlab/leaderboard", {"years": 1}),
+    ("GET", "/api/putlab/metric-screen", {"years": 1, "top_k": 2}),
+    ("GET", "/api/putlab/signal-test", {"signal_years": 1}),
+    ("GET", "/api/putlab/surface", {"asset": "spy"}),
+    ("GET", "/api/putlab/strike-preview", {"asset": "spy"}),
+    ("GET", "/api/putlab/hedge-overlay", {}),
+    ("GET", "/api/putlab/book-plan", {"horizon_years": 1, "comparator": "cash"}),
+    ("GET", "/api/putlab/book-plan/model", {"horizon_years": 1}),
+]
+
+
+def _seed_as_of_day(store: DeltaLakeStore, day: dt.date, *, n: int, expiry_gap_days: int) -> None:
+    """One ingest of everything the as-of routes read, landing on ``day``."""
+    _seed_ohlcv(store, "spy", day, n=n)
+    _seed_vix(store, day, n=n)
+    _seed_chain(store, day)
+    _seed_cboe(store, day)
+    expiries = pd.to_datetime([day + dt.timedelta(days=d) for d in range(0, 90, expiry_gap_days)])
+    store.write_bronze(
+        options_expiry_dataset_id("spy"),
+        day,
+        pd.DataFrame(
+            {
+                "symbol": pd.Series(["SPY"] * len(expiries), dtype="object"),
+                "expiration_date": pd.Series(expiries, dtype="datetime64[ns]"),
+            }
+        ),
+    )
+
+
+#: Routes where reading no data is not the same as an empty lake: accuracy
+#: degrades each input on its own, so one read before the pinned partition
+#: leaves the others intact. Its truth must show each seeded input found:
+#: the replication, the benchmarks, the price scan and the regime mix. Quote
+#: coverage is not seeded here (it reads "model" either way), so an early
+#: read of it is not caught.
+_MEASURED_ON_THE_PINNED_DATE: dict[str, tuple[str, ...]] = {
+    "/api/putlab/accuracy": (
+        '"applicability":"direct","reference":"PPUT"',
+        '"benchmarks":[{"index_symbol":"PPUT"',
+        '"data_quality_flags":0,"data_quality_note":"clean across 300 bars"',
+        '"regime_mix":[{"regime":',
+    ),
+}
+
+
+#: A snapshot id ends in a content hash of the Delta log, which differs
+#: between two lakes holding the same rows; the date before it does not.
+_SNAPSHOT_HASH = re.compile(r"(@\d{4}-\d{2}-\d{2})#[0-9a-f]+")
+
+
+@pytest.mark.parametrize(("method", "path", "params"), _AS_OF_ROUTES, ids=lambda v: str(v))
+def test_every_route_reads_exactly_the_date_it_resolved_no_later_no_earlier(
+    tmp_path: Path,
+    clock_at: Callable[[dt.date], None],
+    method: str,
+    path: str,
+    params: dict[str, object],
+) -> None:
+    """ADR 0037 Decision 1: the test fails when the resolution is broken.
+
+    What it pins: the date each route resolves, and that the date it hands to
+    its compute (the ``_compute_*`` behind a memo, the accuracy's shared
+    replication) is that date, neither later nor earlier. One partition sits
+    on the pinned date, another on the next day (the real wall clock). The
+    truth is the same request served by a lake holding only the pinned
+    date's partition: an omitted as_of and an explicit as_of of the pinned
+    date must both equal it, which catches a later read; the next day's
+    answer must differ from it; and it must differ from an empty lake's, which
+    catches an earlier read, since the truth lake's code is mutated alike and
+    finds nothing before the pinned date. Accuracy degrades each input on its
+    own, so for it the truth must also show the replication measured
+    (``_MEASURED_ON_THE_PINNED_DATE``).
+
+    What it does not pin: point-in-time reads inside the research functions.
+    For ``/metric-screen`` and ``/signal-test`` these fixtures give the same
+    body at both partitions apart from the echoed date, so a read past the
+    as-of inside ``compare_metric_screens`` or ``walk_forward`` passes here
+    (AGENT_TODO.md, 2026-12-17).
+    """
+    later = dt.datetime.now(dt.UTC).date()  # the wall clock's day
+    # One day before: a read one day past the date it was given already
+    # lands on the later partition.
+    pinned = later - dt.timedelta(days=1)
+    # The earlier partition lands ON the pinned date, so a read before the
+    # date it was given finds nothing, in both lakes alike.
+    earlier = pinned
+    truth_lake, both_lake = DeltaLakeStore(tmp_path / "truth"), DeltaLakeStore(tmp_path / "both")
+    # Monthly listings in the earlier expiry snapshot, weekly in the later,
+    # so the cadence a date reads is visible too.
+    _seed_as_of_day(truth_lake, earlier, n=300, expiry_gap_days=30)
+    _seed_as_of_day(both_lake, earlier, n=300, expiry_gap_days=30)
+    _seed_as_of_day(both_lake, later, n=320, expiry_gap_days=7)
+    clock_at(pinned)
+    leg = {"asset": "spy", "moneyness_pct": 5, "tenor_weeks": 4, "weight": 1}
+
+    def read(lake: DeltaLakeStore, as_of: dt.date | None) -> tuple[int, str]:
+        reset_all()  # every read computes: a memo hit would prove nothing
+        app.dependency_overrides[get_lake_store] = lambda: lake
+        try:
+            client = TestClient(app)
+            if method == "POST":
+                body: dict[str, object] = {"legs": [leg], "years": 1}
+                if as_of is not None:
+                    body["as_of"] = as_of.isoformat()
+                resp = client.post(path, json=body)
+            else:
+                extra = {} if as_of is None else {"as_of": as_of.isoformat()}
+                resp = client.get(path, params={**params, **extra})
+        finally:
+            app.dependency_overrides.pop(get_lake_store, None)
+            reset_all()
+        return resp.status_code, _SNAPSHOT_HASH.sub(r"\1#", resp.text)
+
+    truth = read(truth_lake, pinned)
+    assert truth[0] == 200, truth
+    assert read(both_lake, None) == truth  # omitted: the pinned clock's date
+    assert read(both_lake, pinned) == truth  # asked for: that date, no later
+    assert read(both_lake, later) != truth  # and the later partition shows
+    # The pinned date's partition shows: a read of an earlier date sees no data
+    # and would equal what an empty lake serves.
+    assert read(DeltaLakeStore(tmp_path / "empty"), pinned) != truth
+    for found in _MEASURED_ON_THE_PINNED_DATE.get(path, ()):
+        assert found in truth[1], found

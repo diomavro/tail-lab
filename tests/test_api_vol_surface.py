@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from tail_lab.api import deps, vol_surface_routes
 from tail_lab.api.main import app
+from tail_lab.api.memo import reset_all
 from tail_lab.contracts.option_chain import CALL_DATASET, DATASET
 from tail_lab.lake.store import DeltaLakeStore
 from tests.test_research_vol_surface_read import (
@@ -33,13 +34,13 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     store = DeltaLakeStore(tmp_path)
     store.write_bronze(DATASET, SESSION, _rows(PUT_STRIKES, _put))
     store.write_bronze(CALL_DATASET, SESSION, _rows(CALL_STRIKES, _call))
-    vol_surface_routes._SURFACE_MEMO.clear()
+    reset_all()
     app.dependency_overrides[deps.get_lake_store] = lambda: store
     try:
         yield TestClient(app)
     finally:
         app.dependency_overrides.pop(deps.get_lake_store, None)
-        vol_surface_routes._SURFACE_MEMO.clear()
+        reset_all()
 
 
 def test_it_serves_a_fitted_two_wing_surface(

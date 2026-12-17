@@ -404,3 +404,57 @@ def test_a_blocking_warm_is_logged_as_a_warm_not_a_miss(caplog: pytest.LogCaptur
     lines = [r.getMessage() for r in caplog.records if "memo.compute_start" in r.getMessage()]
     assert any("key=warmed" in ln and "reason=warm" in ln for ln in lines)
     assert any("key=visited" in ln and "reason=miss" in ln for ln in lines)
+
+
+# ---- the registry: one reset for every memo (docs/adr/0037 Decision 3) -------
+
+
+def test_a_new_memo_is_reset_because_it_exists() -> None:
+    """No list to remember: building a memo registers it."""
+    from tail_lab.api.memo import reset_all
+
+    memo: RefreshingMemo[str, int] = RefreshingMemo(name="t", fresh_s=10.0, serve_stale_s=100.0)
+    memo.get("k", lambda: 1)
+    reset_all()
+    assert memo.get("k", lambda: 2) == 2
+
+
+def _api_memos() -> dict[str, RefreshingMemo[object, object]]:
+    """Every module-level memo in ``tail_lab.api``, by ``module.NAME``."""
+    import importlib
+    import pkgutil
+
+    import tail_lab.api
+
+    found: dict[str, RefreshingMemo[object, object]] = {}
+    for info in pkgutil.walk_packages(tail_lab.api.__path__, "tail_lab.api."):
+        module = importlib.import_module(info.name)
+        for name, value in vars(module).items():
+            if isinstance(value, RefreshingMemo):
+                found[f"{info.name.rsplit('.', 1)[1]}.{name}"] = value
+    return found
+
+
+def test_reset_all_empties_every_api_memo_and_each_is_bounded() -> None:
+    from tail_lab.api.memo import reset_all
+
+    memos = _api_memos()
+    # Not vacuous: the memos batch 4 put in the registry are all found.
+    assert {
+        "marks_routes._PINNED",
+        "marks_routes._TODAY",
+        "vol_surface_routes._SURFACE_MEMO",
+        "putlab_routes._LEADERBOARD_CACHE",
+        "putlab_routes._BOOK_PLAN_CACHE",
+    } <= set(memos)
+    for memo in memos.values():
+        memo.get(("probe",), lambda: "before")
+    reset_all()
+    recomputed = {
+        name for name, m in memos.items() if m.get(("probe",), lambda: "after") == "after"
+    }
+    reset_all()
+    assert recomputed == set(memos)
+    # Keys hold free floats and typed tickers: an unbounded memo grows per
+    # keystroke on a 1 GB machine.
+    assert [name for name, m in memos.items() if m._max_entries is None] == []

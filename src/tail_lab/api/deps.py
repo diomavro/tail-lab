@@ -6,9 +6,8 @@ and the ticker a caller names. A test replaces any of them with
 ``app.dependency_overrides[<provider>]``, keyed on the provider function below
 (``get_lake_store``, ``get_settings``, ...).
 
-Every router outside ``putlab_routes`` takes its inputs from here, and
-``putlab_routes`` imports ``get_lake_store`` as its own until it moves (ADR
-0037 batch 4). The bearer-token gate, ``RequireToken``, is built on
+Every router takes its inputs from here. The bearer-token gate,
+``RequireToken``, is built on
 ``SettingsDep`` but lives in ``api/auth.py`` beside its policy: ``auth``
 imports this module, and this module never imports ``auth``.
 """
@@ -111,6 +110,11 @@ MemoryDep = Annotated[HypothesisMemory, Depends(get_memory_store)]
 FeedbackDep = Annotated[FeedbackStore, Depends(get_feedback_store)]
 QuarantineDep = Annotated[BlobStore, Depends(get_quarantine_blobs)]
 AsOfDep = Annotated[dt.date, Depends(resolve_as_of)]
+#: A put's strike, tenor and lookback, as the routes that take them bound them.
+#: A default, where a route has one, goes after ``=``.
+Moneyness = Annotated[float, Query(gt=0, lt=100)]
+TenorWeeks = Annotated[float, Query(gt=0, le=52)]
+Years = Annotated[float, Query(gt=0, le=20)]
 #: A ticker query parameter, checked against :data:`TICKER_PATTERN` and
 #: lower-cased, which is how every table and memo key spells it.
 AssetQuery = Annotated[

@@ -16,10 +16,11 @@ from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from tail_lab.api import deps, marks_routes, putlab_routes, vol_surface_routes
+from tail_lab.api import deps, marks_routes
 from tail_lab.api import main as api_main
 from tail_lab.api.deps import AsOfDep, AssetQuery, SettingsDep
 from tail_lab.api.main import app
+from tail_lab.api.memo import reset_all
 from tail_lab.config import Settings
 from tail_lab.feedback.store import FeedbackStore
 from tail_lab.lake.blob_store import BlobStore
@@ -112,14 +113,12 @@ def configured_lake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
     monkeypatch.setenv("TAIL_LAB_LAKE_BACKEND", "local")
     monkeypatch.setenv("TAIL_LAB_LAKE_ROOT", str(tmp_path))
     deps.get_lake_store.cache_clear()
-    marks_routes._PINNED.clear()
-    marks_routes._TODAY.clear()
+    reset_all()
     try:
         yield tmp_path
     finally:
         deps.get_lake_store.cache_clear()
-        marks_routes._PINNED.clear()
-        marks_routes._TODAY.clear()
+        reset_all()
 
 
 def test_every_request_gets_the_same_store(
@@ -146,8 +145,8 @@ def test_every_request_gets_the_same_store(
     assert len(seen) == 3
     assert all(s is seen[0] for s in seen)
     assert Path(seen[0].location) == configured_lake.resolve()
-    # The Put Lab routes read through the same store, so its caches are shared.
-    assert putlab_routes.get_lake_store() is seen[0]
+    # The lifespan warm and every other route read through the same store.
+    assert deps.get_lake_store() is seen[0]
 
 
 @_probe.get("/probe/settings")
@@ -171,8 +170,8 @@ def test_settings_are_read_fresh_on_every_request(monkeypatch: pytest.MonkeyPatc
 def test_every_cached_store_provider_is_the_deps_one() -> None:
     # Overrides key on the function object: one object means one store per
     # process, and a test overriding any of these names overrides them all.
-    # ``main`` imports it for the lifespan warm; ``putlab_routes`` until batch 4.
-    assert putlab_routes.get_lake_store is deps.get_lake_store
+    # ``main`` imports it for the lifespan warm; every route takes
+    # ``LakeStoreDep`` (``test_every_route_takes_its_stores_from_deps``).
     assert api_main.get_lake_store is deps.get_lake_store
 
 
@@ -233,14 +232,12 @@ def test_one_override_reaches_every_router(
         served.append(empty)
         return empty
 
-    marks_routes._PINNED.clear()
-    vol_surface_routes._SURFACE_MEMO.clear()
-    app.dependency_overrides[putlab_routes.get_lake_store] = counting
+    reset_all()
+    app.dependency_overrides[deps.get_lake_store] = counting
     try:
         resp = TestClient(app, raise_server_exceptions=False).get(path, params=params)
     finally:
-        app.dependency_overrides.pop(putlab_routes.get_lake_store, None)
-        marks_routes._PINNED.clear()
-        vol_surface_routes._SURFACE_MEMO.clear()
+        app.dependency_overrides.pop(deps.get_lake_store, None)
+        reset_all()
     assert served == [empty]  # the route asked for its store through the override
     assert resp.status_code < 500

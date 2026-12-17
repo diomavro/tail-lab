@@ -2408,12 +2408,12 @@ new module near-complete, with a pinned synthetic case with a known answer
       main auto-deploys, so this is a production outage, not a slow page.
       The panel is for PX1/PX3's offline `make` targets.
 
-      **Build:** reuse `get_lake_store`, `_resolve_as_of`, `_snapshot`,
-      `_log_run`, and a `RefreshingMemo` (`api/memo.py`) built as a plain
-      TTL (`fresh_s == serve_stale_s`) with `max_entries` set, for the
-      (small) snapshot reads. Do not copy `_SWEEP_CACHE`: its bare-dict
-      shape is one of the four conventions `docs/adr/0037` retires. Query params:
-      `symbol`, `as_of` (optional; `_resolve_as_of` falls back to today's UTC
+      **Build:** take `LakeStoreDep`, `AsOfDep` and `AssetQuery` from
+      `api/deps.py`, reuse `_snapshot` and `_log_run`, and memoise with a
+      `RefreshingMemo` (`api/memo.py`) built as a plain TTL
+      (`fresh_s == serve_stale_s`) with `max_entries` set, like
+      `_SWEEP_CACHE` (a bare dict until ADR 0037 batch 4). Query params:
+      `symbol`, `as_of` (optional; `AsOfDep` falls back to today's UTC
       date, so tests must always pass it explicitly), `moneyness_pct` (the
       anchor, same meaning as the existing OOM control), and `tenor_days`
       (default 30: pick the expiry nearest it on the resolved session; the
@@ -2898,16 +2898,48 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       that `put_roll.trailing_realized_vol` computes. Share one helper. The
       reviewer also named `research/vrp.py`, but that one is deliberately
       zero-mean (its docstring), so it is a different estimator and stays.
-- [ ] **One `as_of` default (#185):** *Owned by `docs/adr/0037`
-      (`AsOfDep` in `api/deps.py`, batches 1, 2 and 4); do not pick it up
-      separately.* Batch 2 moved every route outside `putlab_routes.py` onto
-      `AsOfDep`; what is left is `putlab_routes._resolve_as_of` (batch 4).
+- [x] **One `as_of` default (#185):** *Done by `docs/adr/0037` batch 4.*
+      Every route resolves through `AsOfDep` (`api/deps.py`); `portfolio`,
+      whose date is in its body, resolves over the same `NowDep`, and the
+      daily warm takes the same `get_now`. `_resolve_as_of` is gone.
+- [ ] **Pin the point-in-time reads inside the bake-off and the signal test
+      (2026-12-17, ADR 0037 batch 4 review).**
+      `tests/test_api_putlab.py::test_every_route_reads_exactly_the_date_it_resolved_no_later_no_earlier`
+      pins the date every `putlab_routes` read resolves and hands to its
+      compute. It does not pin what the research function reads with that
+      date. Review replaced each read below with a `dt.date.max` read, one
+      at a time, and all 11 survive (15 lines, counting the pass-throughs).
+      Only the snapshot-id reads are caught.
+      - `research/backtest/metric_screen.py`:
+        - `_score_name`: the name's price series and its dividend lookup.
+        - `compare_metric_screens`: the regime timeline, the VIX close and
+          the benchmark's price series.
+      - `research/backtest/walk_forward.py`:
+        - `_load_names`: each name's price series and its dividend lookup.
+        - `_make_calendar`: the VIX timeline, the VIX close and the SPY
+          benchmark series.
+        - `collect_periods`: the SPY dividend lookup.
+
+      The cause is the test's fixtures. They give `/metric-screen` and
+      `/signal-test` the same body at both partitions apart from the echoed
+      date.
+      **Fix:** this is research-layer work. Add a future-partition test to
+      each function's own test module, with a later partition that changes
+      its answer. None of `_load_names`, `_make_calendar` or
+      `collect_periods` is in ADR 0035's frozen closure: the AST digest in
+      `tests/test_research_backtest_beyond_vol.py` covers only the 17 names
+      `beyond_vol` imports from `walk_forward` and what they reach. Keep it
+      that way: a test there must not move a helper into or out of that
+      closure.
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from
       `metric_screen`, and `_returns` from `ranking`. Make them public.
       `walk_forward.py` is 1,336 lines: if it grows, split it between
       `collect_periods` (I/O) and `evaluate_screens` (pure).
-- [ ] **The frozen test's private dependencies (#188):** ADR 0035's frozen
+- [x] **The frozen test's private dependencies (#188):** done 2026-11-03 —
+      `FROZEN_DEPENDENCIES_SHA256` in `tests/test_research_backtest_beyond_vol.py`
+      digests everything `beyond_vol` reaches in `walk_forward.py` (see
+      "Freeze machine-checked" above). Original note: ADR 0035's frozen
       `beyond_vol.py` imports `walk_forward._episodes` and
       `_validate_periods`. Refactoring either one changes the frozen test
       without changing its hash. At least add a comment on both saying that
@@ -3611,8 +3643,8 @@ ever go down.
       and `_roll_model_cycles` sit there instead); still worth a parameter-
       object pass on its own merits if a future PR touches that module.
 - [ ] **`api/putlab_routes.py`** — *superseded by `docs/adr/0037`, which is
-      the ADR this item asked for (the file is 1,634 lines as of
-      2026-12-16); its split is that ADR's batch 5. Do not pick it up
+      the ADR this item asked for (the file is 1,780 lines as of
+      2026-12-17, after batch 4); its split is that ADR's batch 5. Do not pick it up
       separately.* Original note: it was 669 lines, the largest module in the repo.
       Check whether it is still one thing before it becomes a god module; the
       flat `api/` layout is a documented deviation (`CLAUDE.md`) and splitting
