@@ -141,7 +141,8 @@ PUBLIC_WRITES = {
 }
 
 #: Every module that defines routes. The completeness check below holds this
-#: list to what the app actually serves, so a new router cannot be missed.
+#: list to what the app serves in its OpenAPI schema, so a new router cannot be
+#: missed unless it opts out of the schema (``include_in_schema=False``).
 ROUTE_MODULES = (
     coverage_routes,
     deribit_routes,
