@@ -63,7 +63,7 @@ from pydantic import BaseModel
 from tail_lab.contracts.calendar import third_friday
 from tail_lab.contracts.cboe_strategy import DATASET as CBOE_STRATEGY_DATASET
 from tail_lab.contracts.regime import RegimeLabel
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.research.backtest.put_roll import DEFAULT_RATE
 from tail_lab.research.option_pricer import BlackScholesPricer, OptionPricer
 from tail_lab.research.regimes.timeline import compute_regime_timeline
@@ -389,7 +389,7 @@ def run_index_replication(
     dates.
     """
     if len(schedule) < 2:
-        raise LookupError("need at least two roll dates to complete one roll")
+        raise DataNotKnown("need at least two roll dates to complete one roll")
 
     pricer = pricer or BlackScholesPricer()
     rolls = _replicate(
@@ -528,13 +528,13 @@ def compute_index_replication(
     try:
         strategy_bronze = store.read_bronze_as_of(CBOE_STRATEGY_DATASET, as_of)
     except LookupError as exc:
-        raise LookupError(f"no Cboe strategy indices known as of {as_of.isoformat()}") from exc
+        raise DataNotKnown(f"no Cboe strategy indices known as of {as_of.isoformat()}") from exc
 
     levels = strategy_bronze[strategy_bronze["index_symbol"] == UNDERLYING_SYMBOL]
     published = strategy_bronze[strategy_bronze["index_symbol"] == index_symbol]
     for name, frame in ((UNDERLYING_SYMBOL, levels), (index_symbol, published)):
         if frame.empty:
-            raise LookupError(f"no {name} rows in the snapshot known as of {as_of.isoformat()}")
+            raise DataNotKnown(f"no {name} rows in the snapshot known as of {as_of.isoformat()}")
 
     index_level = series_from(levels, date_col="trade_date", value_col="close")
     benchmark = series_from(published, date_col="trade_date", value_col="close")
@@ -548,7 +548,7 @@ def compute_index_replication(
     common = index_level.index.intersection(benchmark.index).intersection(sigma.index)
     schedule = roll_schedule(pd.DatetimeIndex(common), rolls_per_year=program.rolls_per_year)
     if len(schedule) < 2:
-        raise LookupError(
+        raise DataNotKnown(
             f"{index_symbol}: only {len(schedule)} roll date(s) in the overlap of "
             f"SPX, VIX and {index_symbol} as of {as_of.isoformat()}"
         )

@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.option_pricer import BlackScholesPricer
 from tail_lab.research.skew import (
     IV_MAX,
@@ -179,7 +179,7 @@ def test_no_usable_roll_date_raises_rather_than_returning_an_empty_summary() -> 
     quotes = _quotes(skew_slope=0.003)
     empty_vix = pd.Series(dtype=float, index=pd.DatetimeIndex([]))
 
-    with pytest.raises(LookupError, match="no roll date"):
+    with pytest.raises(DataNotKnown, match="no roll date"):
         measure_skew(quotes, empty_vix, moneyness_pct=5.0)
 
 
@@ -196,7 +196,7 @@ def test_compute_reads_the_lake_point_in_time(tmp_path: Path) -> None:
     summary = compute_skew_measurement(store, as_of=AS_OF, moneyness_pct=10.0)
     assert summary.mean_iv_gap == pytest.approx(0.04, abs=1e-4)
 
-    with pytest.raises(LookupError):
+    with pytest.raises(DataNotKnown):
         compute_skew_measurement(store, as_of=AS_OF - dt.timedelta(days=1))
 
 
@@ -209,5 +209,5 @@ def test_a_lake_without_the_licence_limited_quotes_raises_clearly(tmp_path: Path
     vix = _vix(quotes)
     store.write_bronze("vix", AS_OF, pd.DataFrame({"date": vix.index, "close": vix.to_numpy()}))
 
-    with pytest.raises(LookupError, match="no SPY quotes"):
+    with pytest.raises(DataNotKnown, match="no SPY quotes"):
         compute_skew_measurement(store, as_of=AS_OF)

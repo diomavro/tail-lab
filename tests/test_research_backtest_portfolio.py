@@ -10,8 +10,8 @@ import pandas as pd
 import pytest
 
 from tail_lab.contracts.ohlcv import dataset_id
-from tail_lab.lake.store import DeltaLakeStore
-from tail_lab.research.backtest.portfolio import PortfolioLeg, run_portfolio
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
+from tail_lab.research.backtest.portfolio import InvalidPortfolio, PortfolioLeg, run_portfolio
 from tail_lab.research.backtest.put_roll import annualized_return
 from tail_lab.research.backtest.sizing import FixedPremium, WealthFraction
 
@@ -179,9 +179,9 @@ def test_portfolio_errors(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
     ingest = dt.date(2026, 3, 2)
     _seed_two(store, ingest)
-    with pytest.raises(ValueError, match="at least one leg"):
+    with pytest.raises(InvalidPortfolio, match="at least one leg"):
         run_portfolio(store, legs=[], as_of=ingest, notional=10000.0, years=1.0)
-    with pytest.raises(ValueError, match="positive"):
+    with pytest.raises(InvalidPortfolio, match="positive"):
         run_portfolio(
             store,
             legs=[PortfolioLeg(asset="spy", moneyness_pct=5, tenor_weeks=4, weight=0)],
@@ -190,7 +190,7 @@ def test_portfolio_errors(tmp_path: Path) -> None:
             years=1.0,
         )
     # A leg with no data is skipped; if none score, LookupError.
-    with pytest.raises(LookupError, match="no portfolio leg"):
+    with pytest.raises(DataNotKnown, match="no portfolio leg"):
         run_portfolio(
             store,
             legs=[PortfolioLeg(asset="nope", moneyness_pct=5, tenor_weeks=4, weight=1)],

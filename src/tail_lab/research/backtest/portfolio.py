@@ -31,7 +31,7 @@ from pydantic import BaseModel
 
 from tail_lab.contracts.hypothesis import Verdict
 from tail_lab.contracts.options_calendar import cadence_for
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.research.backtest.put_roll import (
     EquityPoint,
     PricingBasis,
@@ -47,6 +47,13 @@ from tail_lab.research.backtest.sizing import SizingMode
 from tail_lab.research.backtest.strike_rule import ByMoneyness
 from tail_lab.research.dividends import dividend_lookup, dividend_snapshot_id
 from tail_lab.research.regimes.timeline import VIX_DATASET, compute_regime_timeline
+
+
+class InvalidPortfolio(ValueError):
+    """The request describes no portfolio: no legs, or weights that do not sum
+    to a positive number. A property of the request, so the API refuses it with
+    a 422 (``docs/adr/0037`` Decision 2); a ``ValueError`` so every existing
+    ``except ValueError`` still catches it."""
 
 
 class PortfolioLeg(BaseModel):
@@ -175,8 +182,8 @@ def run_portfolio(
 ) -> PortfolioResult:
     """Backtest a weighted mix of OOM-put legs as of ``as_of``.
 
-    Raises ``ValueError`` if there are no legs or the weights sum to zero, and
-    ``LookupError`` if the VIX regime timeline is missing or no leg can be
+    Raises :class:`InvalidPortfolio` if there are no legs or the weights sum to
+    zero, and ``DataNotKnown`` if the VIX regime timeline is missing or no leg can be
     scored (every leg lacks data / too short a window).
 
     ``sizing_mode``, when given, resolves the *total* capital pool and
@@ -187,10 +194,10 @@ def run_portfolio(
     before -- see ``research/backtest/sizing.py``.
     """
     if not legs:
-        raise ValueError("a portfolio needs at least one leg")
+        raise InvalidPortfolio("a portfolio needs at least one leg")
     total_weight = sum(leg.weight for leg in legs)
     if total_weight <= 0:
-        raise ValueError("leg weights must sum to a positive number")
+        raise InvalidPortfolio("leg weights must sum to a positive number")
     budget = sizing_mode.resolve(n_legs=1) if sizing_mode is not None else notional
 
     timeline = compute_regime_timeline(store, as_of=as_of)
@@ -252,7 +259,7 @@ def run_portfolio(
         )
 
     if not leg_results:
-        raise LookupError(f"no portfolio leg could be scored as of {as_of.isoformat()}")
+        raise DataNotKnown(f"no portfolio leg could be scored as of {as_of.isoformat()}")
 
     combined_curve = _combine_curves(per_leg_cum)
     total_premium = sum(r.total_premium for r in leg_results)

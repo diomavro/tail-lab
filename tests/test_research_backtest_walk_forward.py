@@ -22,7 +22,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from tail_lab.contracts.ohlcv import dataset_id
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.backtest import walk_forward as wf
 from tail_lab.research.backtest.put_roll import (
     DEFAULT_RATE,
@@ -1192,10 +1192,10 @@ def test_a_missing_name_is_skipped_and_reported(tmp_path: Path) -> None:
 def test_missing_benchmark_or_vix_or_bad_parameters_raise(tmp_path: Path) -> None:
     dates, closes = _closes()
     no_spy = {s: px for s, px in closes.items() if s != "spy"}
-    with pytest.raises(LookupError, match="SPY benchmark"):
+    with pytest.raises(DataNotKnown, match="SPY benchmark"):
         _collect(_store(tmp_path / "a", no_spy, dates), list(no_spy))
     empty = DeltaLakeStore(tmp_path / "b")
-    with pytest.raises(LookupError, match="VIX"):
+    with pytest.raises(DataNotKnown, match="VIX"):
         _collect(empty, ["n00"])
     store = _store(tmp_path / "c", closes, dates)
     for kw in (

@@ -14,7 +14,7 @@ import datetime as dt
 
 from pydantic import BaseModel
 
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.transforms.vix import bronze_to_silver, silver_to_gold
 
 DATASET = "vix"
@@ -48,14 +48,14 @@ def compute_vix_stretch(store: LakeStore, *, as_of: dt.date) -> VixStretchResult
 
     latest = gold.iloc[-1]
     if bool(latest[["rolling_mean_20d", "rolling_std_20d"]].isna().any()):
-        raise LookupError(
+        raise DataNotKnown(
             "not enough trailing history as of "
             f"{as_of.isoformat()} to compute the VIX stretch metric"
         )
     if bool(latest[["z_score"]].isna().any()):
         # History is sufficient but the window is flat (std == 0) — the
         # z-score is genuinely undefined, not missing data.
-        raise LookupError(
+        raise DataNotKnown(
             "the VIX was flat over the trailing window as of "
             f"{as_of.isoformat()}; z-score is undefined (zero variance)"
         )

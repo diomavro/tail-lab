@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from tail_lab.contracts.ohlcv import dataset_id
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
 from tail_lab.research.data_quality import (
     assess_asset_quality,
     scan_price_anomalies,
@@ -81,7 +81,7 @@ def test_assess_asset_quality_end_to_end(tmp_path: Path) -> None:
 
 def test_assess_asset_quality_missing_raises(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
-    with pytest.raises(LookupError, match="no OHLCV"):
+    with pytest.raises(DataNotKnown, match="no OHLCV"):
         assess_asset_quality(store, asset="nope", as_of=dt.date(2026, 3, 2))
 
 

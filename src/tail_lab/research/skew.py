@@ -27,7 +27,7 @@ import pandas as pd
 from pydantic import BaseModel
 
 from tail_lab.contracts.option_quotes import DATASET as OPTION_QUOTES_DATASET
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.research.backtest.index_replication import DAYS_PER_YEAR, DEFAULT_DIVIDEND_YIELD
 from tail_lab.research.backtest.put_roll import DEFAULT_RATE
 from tail_lab.research.option_pricer import BlackScholesPricer, OptionPricer
@@ -196,7 +196,7 @@ def measure_skew(
         )
 
     if not observations:
-        raise LookupError("no roll date had both a usable quote and a VIX close")
+        raise DataNotKnown("no roll date had both a usable quote and a VIX close")
 
     inverted = [o.market_iv for o in observations if o.market_iv is not None]
     underpayments = np.array([o.underpayment for o in observations], dtype=float)
@@ -243,7 +243,7 @@ def compute_skew_measurement(
     quotes = store.read_bronze_as_of(OPTION_QUOTES_DATASET, as_of)
     quotes = quotes[quotes["underlying"] == underlying.upper()]
     if quotes.empty:
-        raise LookupError(f"no {underlying.upper()} quotes known as of {as_of.isoformat()}")
+        raise DataNotKnown(f"no {underlying.upper()} quotes known as of {as_of.isoformat()}")
 
     vix_bronze = store.read_bronze_as_of(VIX_DATASET, as_of)
     ordered = vix_bronze.sort_values("date").drop_duplicates(subset="date", keep="last")

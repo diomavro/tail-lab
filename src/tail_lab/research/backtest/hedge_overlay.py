@@ -46,7 +46,7 @@ from pydantic import BaseModel
 
 from tail_lab.contracts.cboe_strategy import DATASET as CBOE_STRATEGY_DATASET
 from tail_lab.contracts.cboe_strategy import STRATEGY_INDEX_CATALOGUE
-from tail_lab.lake.store import LakeStore
+from tail_lab.lake.store import DataNotKnown, LakeStore
 from tail_lab.research.backtest.hedge_sizing import (
     MIN_MARGIN as MIN_MARGIN,
 )
@@ -103,7 +103,7 @@ CLIP_TOLERANCE_DAYS = 7
 Outcome = Literal["holds", "inconclusive", "fails"]
 
 
-class OverlayDataMissing(LookupError):
+class OverlayDataMissing(DataNotKnown):
     """The lake cannot answer: no snapshot, no SPX, or too short an overlap.
 
     Its own type so callers can turn exactly this into a refusal; a
