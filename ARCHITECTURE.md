@@ -257,7 +257,7 @@ Rules, precisely. **Distinguish two different arrows:**
 | New data source | `ingestion/<source>.py` (adapter) + a schema in `contracts/<dataset>.py`. If the source needs an API key or account, add the setup step to `HUMAN_TODO.md`, not code that assumes it exists. |
 | New sensitivity metric | `research/metrics/<metric>.py`, registered with the backtest comparison; a test pinning a synthetic case with a known answer (`docs/STANDARDS.md`). |
 | New gold mart | None exists yet, and the first one needs its own ADR (`docs/adr/0037` §Rejected). It would go in `transforms/marts/<mart>.py`, with a `contracts/` module describing its output shape. |
-| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures. |
+| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `shell/putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures, whose locators for tab content go through `openPanel(page)` (`e2e/panel.ts`). |
 | New option-pricing implementation | A subclass of the `OptionPricer` ABC in `research/option_pricer.py`. Never change the interface's shape without an ADR (`docs/adr/0004`). |
 | New implied-vol surface analytic (forwards, smiles, no-arbitrage checks) | `research/vol_surface/` -- coordinates are log-forward moneyness `k = ln(K/F)` and total variance `w` (`docs/adr/0036`); a fit is never a certificate, so every diagnostic is evaluated on the observed range. |
 | New tail/strike-ladder analytic | `research/surface/<name>.py`. This package deliberately does **not** implement `OptionPricer`: it prices relative to an anchor and has no sigma, rate or clock (`docs/adr/0026`). |
@@ -283,13 +283,20 @@ Nothing checks the mirror yet. There is no separate `types.ts`
 (`src/components/putlab/types.ts` holds prop/control shapes, not response
 shapes).
 
-The app is the **Put Lab workspace** and nothing else. `PutLab.tsx` is the
-shell: it owns the shared controls, the active tab, the sheet, the market-wide
-reads (universe, regimes, VIX stretch) and the cached reads behind the
-Workspace, Regime and Surface tabs and the Bake-off's headline. Each of the
-nine tabs has a view: in its surface's folder once ADR 0038 has moved it
-(`src/book/`'s `OverlayView` for the Book), else under `components/putlab/views/`
-(the Workspace's ranking strip
+The app is the **Put Lab workspace** and nothing else. `src/shell/` is the
+shell. `shell/PutLab.tsx` owns the shared controls, the active tab, the tabs
+opened so far, the sheet and the layout measurement, and hosts the tabs;
+`TabNav.tsx`, `tabs.ts` (the tab list and `TabId`), `rail.ts`, `ParamRail.tsx`
+and `putlab.css` sit beside it. Its reads are in `shell/reads.ts`, because a
+`.tsx` may import only types from `api/`: the market-wide reads (universe,
+regimes, VIX stretch) and the cached reads behind the Workspace, Regime and
+Surface tabs and the Bake-off's headline. The dateline is a pure function,
+`shell/dateline.ts`, with Vitest cases. The footer's feedback form is
+`shell/FeedbackPanel.tsx`, its send an action on `useAction`
+(`shell/feedback.ts`). Each of the nine tabs has a view: in its surface's
+folder once ADR 0038 has moved it (`src/book/`'s `OverlayView` for the Book),
+else under `components/putlab/views/`, which the shell imports under the
+migration clause below (the Workspace's ranking strip
 sorts by fragility or by best return, `docs/adr/0028` 2026-10-11 amendment). `ParamRail` is the *only*
 control surface for the shared controls — do not add a second one (`docs/adr/
 0017`). It renders only the sections the open tab reads (`rail.ts`, `docs/adr/
@@ -299,15 +306,25 @@ offline by `make pitch-evidence` from the lake, so its figures are bundled at
 build time and change only when that file is regenerated and committed
 (`docs/DATA_FLOW.md` §2). Panels not yet moved live mostly flat in
 `components/putlab/`, and the views compose them. Most take data as props, but
-some there (views included) still fetch their own.
+some there (views included) still fetch their own. The leaves several surfaces
+share are in `shared/` as they move: `chart.ts`, `ChartLabels`, `StatK`,
+`preregistered.ts`, `provenance.ts`, `regimeColors.ts` and `resourceState.ts`
+so far; `Th`, `ConceptInfo`, `signalWording`, `StandaloneNote`, `types.ts` and
+`format.ts` follow in batch 3.
 
-The shell's reads go through `useCachedResource` in `PutLab.tsx`:
+The shell's cached reads go through `useCachedResource` in `shell/reads.ts`:
 per-resource, module-level, keyed on **only** that resource's real
 dependencies, debounced, and gated off by a `null` key when the tab that needs
-it is not showing. Bronze is immutable for a given `as_of`, so a combo seen
-once in a session never refetches. Keying a resource on the whole control
+it is not the open one. Bronze is immutable for a given `as_of`, so a combo
+seen once in a session never refetches. Keying a resource on the whole control
 object instead of its real deps is the mistake to avoid — it refetches the
-sweep when only the strike moved. The other reads are not on it.
+sweep when only the strike moved. Their state type, `ResourceState`, is in
+`shared/` so a moved surface can take it as a prop; `components/putlab/PutLab.tsx`
+re-exports it for the two files open PRs edit, until batch 3. The market-wide
+reads are on `useResource` (below) and are read once per page session: a failed
+regimes read is an error on the Regime tab, never a "Loading" that does not
+end, and the rail falls back to its built-in names while the universe is not
+in.
 
 A moved surface reads through **`shared/useResource`** (ADR 0038 Decision 2).
 A resource (`defineResource` in `shared/resource.ts`, defined in the surface's
@@ -325,15 +342,27 @@ not moved yet still use their old wiring: `StrikeBuild` and `MarksChart` run
 their own fetch effect, `NameSignals` and `NameCoverage` use `useRead.ts`, and
 the Portfolio and the Bake-off fetch on a button.
 
-A tab's view unmounts when the reader leaves the tab, so its own state (the
-Portfolio's legs, a Bake-off run, the Book's inputs) resets on a round trip.
+**Visited tabs stay mounted** (ADR 0038 Decision 4). The shell renders each
+tab opened so far inside React's `<Activity>`, visible when it is the open tab
+and hidden otherwise, each with its own `role="tabpanel"` (`panel-<id>`, which
+`TabNav`'s `aria-controls` names), `ChunkBoundary` and `Suspense`; a tab never
+opened renders nothing, so its chunk loads on first use. A hidden tab is
+`display: none` and keeps its state, so the Portfolio's legs, a Bake-off run
+and the Book's inputs survive a round trip. React tears down a hidden tab's
+effects and re-creates them when it is shown: a `useResource` read leaves its
+key (a request still in flight is aborted if it was its last reader; a
+completed one is a cache hit on return), a hand-written
+fetch effect refetches on return as it did on remount, and a button-driven run
+keeps going (a `useAction` run is aborted only by the next run). `<Activity>`
+changes what a tab keeps, not what it reads: the shell's reads are still gated
+on the open tab, so a hidden tab reads nothing when a control changes
+elsewhere. `ParamRail` still remounts per tab (`key={tab}`).
 
 **Where this is going: `docs/adr/0038`.** It sets the target shape (one
 `fetch` in `api/http.ts`, one read hook, a folder per surface under
-`frontend/src/`, visited tabs kept mounted with `<Activity>`) and the batch
-order. Each surface has its own folder once its batch lands; until then its
-files are under `components/putlab/`, and this section describes them as they
-are.
+`frontend/src/`) and the batch order. Each surface has its own folder once its
+batch lands; until then its files are under `components/putlab/`, and this
+section describes them as they are.
 
 **The import graph is enforced** by `src/architecture.test.ts` (Vitest, reading
 the source with node's `fs`): a global `fetch(` call only in `api/http.ts`;
@@ -343,14 +372,14 @@ only `api/`, `shared/` and `content/`, and only `shell/` imports a surface;
 `shared/` imports no surface and not `shell/`; a `.tsx` imports only types from
 `api/`, so its reads go through a resource or action in a `.ts` file. Until ADR
 0038's last batch, `components/` is the unmigrated remainder: the rules do not
-apply inside it, a migrated folder may import from it only the shared leaves
-named in the test (`format`, `chart`, `Th`, …), and `shell/` may also import
-views whose surface has not moved. Until batch 3, `api/client.ts` is exempt
-from the `fetch` rule. A crossing between surfaces is resolved by moving the
+apply inside it, a migrated folder or a root entry file may import from it
+only the shared leaves still named in the test (`format`, `Th`, `ConceptInfo`,
+…), and `shell/` may also import views whose surface has not moved. Until
+batch 3, `api/client.ts` is exempt from the `fetch` rule. A crossing between surfaces is resolved by moving the
 shared piece to `shared/` or composing the two in `shell/`, never by an
 exception in the test.
 
-All styling is one scoped stylesheet, `components/putlab/putlab.css`, under
+All styling is one scoped stylesheet, `shell/putlab.css`, under
 `.putlab-root`. Every colour is a token defined there; nothing hard-codes a hex.
 `[data-theme="plate"]` re-points the role tokens, so a component never needs a
 dark-mode rule of its own.
@@ -360,6 +389,18 @@ Playwright starts the dev server and `e2e/fixtures/mock-api.ts` answers every
 `/api/**` call from the fixtures in `e2e/fixtures/`. Assert on rendered
 behaviour, not on fetch calls. `e2e/smoke-live.spec.ts` is the one spec that
 talks to a real backend and skips itself unless `PLAYWRIGHT_LIVE=1`.
+
+**A locator for tab content goes through the open tab's panel**,
+`openPanel(page)` in `e2e/panel.ts` (over `page.getByRole('tabpanel')`), never
+through `page` directly. Once a second tab has been opened, the first is still
+in the page under a hidden `<Activity>`, and CSS, text, label and test-id
+locators match its elements too (they are `display: none`, not removed), so a
+`.first()` can silently pick the hidden copy; `getByRole` skips hidden
+elements, so it finds only the open panel. Chrome outside the
+panels (masthead, dateline, tab list, rail, footer) and portaled popovers
+(`ConceptInfo`'s tooltip and dialog, on `document.body`) are still found on
+`page`. The rule is not retroactive: an older assertion was rescoped where it
+broke, and a new one follows the rule.
 
 Vitest (`npm test`, `vitest.config.ts`) runs `src/**/*.test.ts` in node, with
 its own `tsconfig.test.json`: pure modules, the resource state machine and the
