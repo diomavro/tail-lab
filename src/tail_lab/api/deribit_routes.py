@@ -25,18 +25,16 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, HTTPException
 
-from tail_lab.api.auth import require_bearer_token
+from tail_lab.api.auth import RequireToken
+from tail_lab.api.deps import LakeStoreDep, NowDep, QuarantineDep, SettingsDep
 from tail_lab.api.schemas import (
     DeribitBookStatus,
     DeribitSnapshotRequest,
     DeribitSnapshotResponse,
     DeribitSnapshotStatus,
 )
-from tail_lab.config import get_lake_store as _get_configured_lake_store
-from tail_lab.config import get_quarantine_blobs as _get_configured_quarantine_blobs
-from tail_lab.config import get_settings
 from tail_lab.contracts.deribit_options import (
     DERIBIT_BOOKS,
     REFUSAL_MARKER,
@@ -64,40 +62,29 @@ _LOCKS: dict[str, threading.Lock] = {
 }
 
 
-def _utcnow() -> dt.datetime:
-    """The server clock (aware UTC), as a seam tests replace."""
-    return dt.datetime.now(dt.UTC)
-
-
-def get_lake_store() -> LakeStore:
-    # Overridden in tests via dependency_overrides (which bypasses this call).
-    return _get_configured_lake_store()
-
-
-def get_quarantine_blobs() -> BlobStore:
-    # Overridden in tests, on the same tmp root as get_lake_store.
-    return _get_configured_quarantine_blobs()
-
-
-@router.post("/api/ingest/deribit-options/{currency}")
+@router.post("/api/ingest/deribit-options/{currency}", dependencies=[RequireToken])
 def ingest_deribit_options(
     currency: str,
     body: DeribitSnapshotRequest,
-    authorization: str | None = Header(default=None),
-    store: LakeStore = Depends(get_lake_store),
-    blobs: BlobStore = Depends(get_quarantine_blobs),
+    store: LakeStoreDep,
+    blobs: QuarantineDep,
+    now: NowDep,
+    settings: SettingsDep,
 ) -> DeribitSnapshotResponse:
     """Commit one Deribit book's capture. Auth first (unset 404, wrong 401),
-    then the book lookup (unknown 404); a malformed body is a 422 before
-    either, as on the chain route."""
-    require_bearer_token(authorization)
+    then the body's schema (422), then the book lookup (unknown 404), as on
+    the chain route. A body that is not JSON at all is a 422 before auth:
+    FastAPI parses it before any dependency runs. ``now`` is the request's
+    arrival, read before the lock."""
     book = DERIBIT_BOOKS.get(currency.upper())
     if book is None:
         raise HTTPException(status_code=404, detail=f"no Deribit book {currency!r}")
     records = [row.model_dump(mode="json") for row in body.rows]
     with _LOCKS[book.dataset]:
         try:
-            return _ingest(book, records, body.listed, store, blobs)
+            return _ingest(
+                book, records, body.listed, store, blobs, now=now, code_sha=settings.code_sha
+            )
         except DeribitRefusal as exc:
             log_event(_LOGGER, EVENT, dataset=book.dataset, refusal=exc.status, detail=exc.detail)
             raise HTTPException(
@@ -129,14 +116,16 @@ def _ingest(
     listed: Sequence[str],
     store: LakeStore,
     blobs: BlobStore,
+    *,
+    now: dt.datetime,
+    code_sha: str,
 ) -> DeribitSnapshotResponse:
     started = time.monotonic()
-    code_sha = get_settings().code_sha
     plan = plan_deribit_write(
         deribit_frame(records),
         currency=book.currency,
         listed=listed,
-        now=_utcnow(),
+        now=now,
         partition_exists=lambda day: store.bronze_partition_exists(book.dataset, day),
         has_earlier_partition=lambda day: any(
             d < day for d in store.bronze_ingest_dates(book.dataset)
@@ -195,11 +184,11 @@ def _ingest(
 
 
 @router.get("/api/ingest/deribit-options/status")
-def deribit_options_status(store: LakeStore = Depends(get_lake_store)) -> DeribitSnapshotStatus:
+def deribit_options_status(store: LakeStoreDep, now: NowDep) -> DeribitSnapshotStatus:
     """How stale each book's collection is -- public, read by the daily agent
     before it picks any work (``docs/AGENT_MISSION.md``). For a 24/7 market a
     ``stale_days`` above 1 is a lost session."""
-    today = _utcnow().date()
+    today = now.date()
     return DeribitSnapshotStatus(
         books={
             currency.lower(): _book_status(store.bronze_ingest_dates(book.dataset), today)

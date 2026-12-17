@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from tail_lab.api.feedback_routes import get_feedback_store
+from tail_lab.api.deps import get_feedback_store, get_settings
 from tail_lab.api.main import app
 from tail_lab.config import Settings
 from tail_lab.feedback.store import FeedbackStore
@@ -29,12 +29,10 @@ def client(feedback_store: FeedbackStore) -> Iterator[TestClient]:
 
 
 def _set_token(monkeypatch: pytest.MonkeyPatch, token: str | None) -> None:
-    """The gate reads ``get_settings()`` directly (not a FastAPI
-    ``Depends``, so ``app.dependency_overrides`` can't reach it) -- patch the
-    name as imported into ``feedback_routes`` instead."""
-    monkeypatch.setattr(
-        "tail_lab.api.auth.get_settings",
-        lambda: Settings(feedback_token=token),
+    """The gate reads its settings through ``SettingsDep``, so override that
+    one key; ``setitem`` restores the overrides when the test ends."""
+    monkeypatch.setitem(
+        app.dependency_overrides, get_settings, lambda: Settings(feedback_token=token)
     )
 
 

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from tail_lab.api import vol_surface_routes
+from tail_lab.api import deps, vol_surface_routes
 from tail_lab.api.main import app
 from tail_lab.contracts.option_chain import CALL_DATASET, DATASET
 from tail_lab.lake.store import DeltaLakeStore
@@ -34,11 +34,11 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     store.write_bronze(DATASET, SESSION, _rows(PUT_STRIKES, _put))
     store.write_bronze(CALL_DATASET, SESSION, _rows(CALL_STRIKES, _call))
     vol_surface_routes._SURFACE_MEMO.clear()
-    app.dependency_overrides[vol_surface_routes.get_lake_store] = lambda: store
+    app.dependency_overrides[deps.get_lake_store] = lambda: store
     try:
         yield TestClient(app)
     finally:
-        app.dependency_overrides.pop(vol_surface_routes.get_lake_store, None)
+        app.dependency_overrides.pop(deps.get_lake_store, None)
         vol_surface_routes._SURFACE_MEMO.clear()
 
 
@@ -73,3 +73,20 @@ def test_vix_is_refused(client: TestClient) -> None:
         "/api/putlab/vol-surface", params={"symbol": "vix", "as_of": SESSION.isoformat()}
     )
     assert resp.status_code == 200 and "futures" in resp.json()["refusal"]
+
+
+@pytest.mark.parametrize("symbol", ["../../outside", "spy/../vix", "1spy", "abcdefghijk"])
+def test_a_ticker_that_fails_the_pattern_is_a_422_and_reads_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, symbol: str
+) -> None:
+    """``symbol`` is an ``AssetQuery``: a path in the ticker is refused before
+    it can name a table or take a memo slot."""
+    calls: list[str] = []
+    monkeypatch.setattr(
+        vol_surface_routes, "read_vol_surface", lambda _store, name, _as_of: calls.append(name)
+    )
+    resp = client.get(
+        "/api/putlab/vol-surface", params={"symbol": symbol, "as_of": SESSION.isoformat()}
+    )
+    assert resp.status_code == 422
+    assert calls == []

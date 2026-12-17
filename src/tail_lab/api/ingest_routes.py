@@ -30,10 +30,10 @@ import resource
 import time
 
 import pandas as pd
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, HTTPException
 
-from tail_lab.api.auth import require_bearer_token as _require_token
-from tail_lab.api.deps import get_lake_store
+from tail_lab.api.auth import RequireToken
+from tail_lab.api.deps import LakeStoreDep, NowDep
 from tail_lab.api.schemas import (
     OptionChainSnapshotRequest,
     OptionChainSnapshotResponse,
@@ -60,30 +60,21 @@ router = APIRouter()
 _LOGGER = logging.getLogger(__name__)
 
 
-def _utcnow() -> dt.datetime:
-    """The server clock, as a seam tests can replace without patching datetime."""
-    return dt.datetime.now(dt.UTC)
-
-
-@router.post("/api/ingest/option-chain")
+@router.post("/api/ingest/option-chain", dependencies=[RequireToken])
 def ingest_option_chain_snapshot(
-    body: OptionChainSnapshotRequest,
-    authorization: str | None = Header(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    body: OptionChainSnapshotRequest, store: LakeStoreDep, now: NowDep
 ) -> OptionChainSnapshotResponse:
     """Commit one day's put-wing slice to ``option_chain_snapshot``."""
-    return _ingest_chain(body, authorization, store, wing=WINGS["P"])
+    return _ingest_chain(body, store, now, wing=WINGS["P"])
 
 
-@router.post("/api/ingest/option-chain-calls")
+@router.post("/api/ingest/option-chain-calls", dependencies=[RequireToken])
 def ingest_option_chain_call_snapshot(
-    body: OptionChainSnapshotRequest,
-    authorization: str | None = Header(default=None),
-    store: LakeStore = Depends(get_lake_store),
+    body: OptionChainSnapshotRequest, store: LakeStoreDep, now: NowDep
 ) -> OptionChainSnapshotResponse:
     """Commit one day's call-wing slice to ``option_chain_call_snapshot``
     (``docs/adr/0031``) -- same token, same session rules, its own dataset."""
-    return _ingest_chain(body, authorization, store, wing=WINGS["C"])
+    return _ingest_chain(body, store, now, wing=WINGS["C"])
 
 
 def _split(frame: pd.DataFrame, wing: Wing) -> WingSplit:
@@ -118,8 +109,8 @@ def _split(frame: pd.DataFrame, wing: Wing) -> WingSplit:
 
 def _ingest_chain(
     body: OptionChainSnapshotRequest,
-    authorization: str | None,
     store: LakeStore,
+    now: dt.datetime,
     *,
     wing: Wing,
 ) -> OptionChainSnapshotResponse:
@@ -131,9 +122,9 @@ def _ingest_chain(
     is not the same as the payload being well-formed, and bronze is immutable
     once written. The contract cannot tell the wings apart on a row with a
     null delta, so a symbol carrying the other wing's deltas is quarantined
-    whole (:func:`_split`).
+    whole (:func:`_split`). The bearer token was checked before this runs
+    (``RequireToken`` on both routes).
     """
-    _require_token(authorization)
     # Timed from here, so it EXCLUDES the upload and FastAPI's parse of the
     # JSON body into pydantic rows, which happen before this runs: a LOWER
     # BOUND on what the sweep's 300 s POST timeout covers. The sweep script
@@ -182,7 +173,7 @@ def _ingest_chain(
             partition_exists=lambda day: store.bronze_partition_exists(dataset, day),
             ingest_date=body.ingest_date,
             market_session=body.market_session,
-            now=_utcnow(),
+            now=now,
         )
     except IngestDateMismatch as exc:
         # 400, not 409/422: the body is well-formed and the rows are fine --
@@ -257,9 +248,7 @@ def _ingest_chain(
 
 
 @router.get("/api/ingest/option-chain/status")
-def option_chain_snapshot_status(
-    store: LakeStore = Depends(get_lake_store),
-) -> OptionChainSnapshotStatus:
+def option_chain_snapshot_status(store: LakeStoreDep, now: NowDep) -> OptionChainSnapshotStatus:
     """How stale the forward collection is — public, because a freshness
     number is exactly the kind of thing the constitution says must be
     visible where the result is ("accuracy is surfaced, not filed").
@@ -271,7 +260,9 @@ def option_chain_snapshot_status(
     wings are reported (``docs/adr/0031``): the puts at the top level, the
     calls under ``calls``.
     """
-    today = dt.date.today()
+    # The UTC date, as every other reader's: a local date.today() was a day
+    # off for part of each day on a host whose zone is not UTC (ADR 0037).
+    today = now.date()
     puts = _wing_status(store, DATASET, today)
     return OptionChainSnapshotStatus(
         **puts.model_dump(), calls=_wing_status(store, CALL_DATASET, today)

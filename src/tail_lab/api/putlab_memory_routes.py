@@ -12,33 +12,30 @@
   Memory is addressed by hash only, so this is the one read path that keeps the
   pre-dividend records reachable.
 
-The token check mirrors ``feedback_routes`` (unset -> 404, wrong -> 401,
-constant-time compare); it reuses ``feedback_token`` since a single operator
-holds one token for both write paths.
+The write is gated by ``api/auth.py``'s ``RequireToken``, as ``feedback_routes``
+is (unset -> 404, wrong -> 401, constant-time compare); it reuses
+``feedback_token`` since a single operator holds one token for both write
+paths.
 """
 
 from __future__ import annotations
 
-import datetime as dt
 import logging
 from functools import partial
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 
-from tail_lab.api.auth import require_bearer_token as _require_token
+from tail_lab.api.auth import RequireToken
+from tail_lab.api.deps import AsOfDep, AssetQuery, LakeStoreDep, MemoryDep, SettingsDep
 from tail_lab.api.schemas import (
     MemoryPriorArt,
     MemoryPriorArtSection,
     MemoryRecordResponse,
     RecordedRegime,
 )
-from tail_lab.config import get_lake_store as _get_configured_lake_store
-from tail_lab.config import get_memory_store as _get_configured_memory_store
-from tail_lab.config import get_settings
 from tail_lab.contracts.hypothesis import rule_spec_for
 from tail_lab.contracts.ohlcv import dataset_id
-from tail_lab.lake.store import LakeStore
-from tail_lab.memory.store import HypothesisMemory
 from tail_lab.observability import log_event
 from tail_lab.research.backtest.quote_fills import panel_snapshot_id
 from tail_lab.research.backtest.regime_verdict import compute_regime_verdict
@@ -53,31 +50,25 @@ logger = logging.getLogger("tail_lab.api.putlab.memory")
 RECORD_NOTIONAL = 1000.0
 
 
-def get_lake_store() -> LakeStore:
-    return _get_configured_lake_store()
+#: The rule's parameters, shared by the write and the read. The ticker is an
+#: ``AssetQuery`` like every other route's; ``RuleSpec`` lower-cases it too, so
+#: the memory address is the same either way.
+_Moneyness = Annotated[float, Query(gt=0, lt=100)]
+_TenorWeeks = Annotated[float, Query(gt=0, le=52)]
+_Years = Annotated[float, Query(gt=0, le=20)]
 
 
-def get_memory_store() -> HypothesisMemory:
-    return _get_configured_memory_store()
-
-
-def _resolve_as_of(as_of: dt.date | None) -> dt.date:
-    return as_of or dt.datetime.now(dt.UTC).date()
-
-
-@router.post("/api/putlab/memory/record")
+@router.post("/api/putlab/memory/record", dependencies=[RequireToken])
 def record_verdict(
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
-    moneyness_pct: float = Query(gt=0, lt=100),
-    tenor_weeks: float = Query(gt=0, le=52),
-    years: float = Query(gt=0, le=20),
-    as_of: dt.date | None = Query(default=None),
-    authorization: str | None = Header(default=None),
-    store: LakeStore = Depends(get_lake_store),
-    memory: HypothesisMemory = Depends(get_memory_store),
+    asset: AssetQuery,
+    moneyness_pct: _Moneyness,
+    tenor_weeks: _TenorWeeks,
+    years: _Years,
+    resolved: AsOfDep,
+    store: LakeStoreDep,
+    memory: MemoryDep,
+    settings: SettingsDep,
 ) -> MemoryRecordResponse:
-    _require_token(authorization)
-    resolved = _resolve_as_of(as_of)
     try:
         verdict = compute_regime_verdict(
             store,
@@ -135,7 +126,7 @@ def record_verdict(
         dividends=spec.dividends,
         ohlcv_snapshot=ohlcv_snap,
         dividend_snapshot=verdict.dividend_snapshot,
-        code_sha=get_settings().code_sha,
+        code_sha=settings.code_sha,
         verdict=verdict.verdict,
         n_recorded=len(recorded),
     )
@@ -146,11 +137,11 @@ def record_verdict(
 
 @router.get("/api/putlab/memory")
 def prior_art(
-    asset: str = Query(description="Underlying ticker, e.g. spy."),
-    moneyness_pct: float = Query(gt=0, lt=100),
-    tenor_weeks: float = Query(gt=0, le=52),
-    years: float = Query(gt=0, le=20),
-    memory: HypothesisMemory = Depends(get_memory_store),
+    asset: AssetQuery,
+    moneyness_pct: _Moneyness,
+    tenor_weeks: _TenorWeeks,
+    years: _Years,
+    memory: MemoryDep,
 ) -> MemoryPriorArt:
     spec_for = partial(
         rule_spec_for,

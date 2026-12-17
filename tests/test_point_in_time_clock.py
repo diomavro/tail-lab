@@ -3,14 +3,21 @@
 ``date.today()`` while the server runs UTC, so freshly-ingested data was
 invisible to a same-day default read whenever local date != UTC date.
 
-Both call sites now derive the default from ``dt.datetime.now(dt.UTC).date()``
-(see ``ingestion/vix.py`` and ``api/main.py`` comments). This test pins that
-choice directly: it swaps in a fake clock, under a simulated local
+Both call sites now derive the default from the UTC clock: ``ingestion/vix.py``
+from ``dt.datetime.now(dt.UTC).date()``, the API from its one clock,
+``api/deps.get_now``, through ``AsOfDep`` (``docs/adr/0037``). This test pins
+that choice directly: it swaps in a fake clock, under a simulated local
 timezone that is a full calendar day behind UTC, and proves both defaults
-still resolve to the *UTC* date and therefore agree with each other. If
-either call site ever regresses back to a local-tz-sensitive default
-(``dt.date.today()`` or ``dt.datetime.now()`` with no ``tz``), this test
-fails.
+still resolve to the *UTC* date and therefore agree with each other.
+
+What fails this test: ``ingest_vix`` regressing to a local-tz default
+(``dt.date.today()`` or ``dt.datetime.now()`` with no ``tz``), and an API
+as-of resolution that ignores ``get_now`` -- a ``dt.date.today()``, or a
+route reading the wall clock itself -- since the lake holds a later partition
+that only a date other than the fake clock's can see. ``get_now`` itself is
+overridden here, so a naive ``get_now`` does not fail this test; that it
+returns aware UTC is pinned by
+``tests/test_api_deps.py::test_the_clock_is_utc_and_aware``.
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from fastapi.testclient import TestClient
 
 import tail_lab.api.main as api_main
 import tail_lab.ingestion.vix as ingestion_vix
+from tail_lab.api import deps
 from tail_lab.lake.store import DeltaLakeStore
 from tail_lab.transforms.vix import STRETCH_WINDOW
 
@@ -67,13 +75,16 @@ class _FixedClock:
 
 @pytest.fixture
 def fixed_clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Rebind the ``dt`` name inside the ingestion and api modules to a fake
-    namespace whose ``datetime.now`` is the fixed clock above. Only rebinds
-    the module-local attribute (each module's own globals dict) -- the real
-    stdlib ``datetime`` module used everywhere else is untouched."""
+    """Rebind the ``dt`` name inside the ingestion module to a fake namespace
+    whose ``datetime.now`` is the fixed clock above, and override the API's
+    one clock with the UTC reading of the same instant -- what a correct
+    ``get_now`` returns. Only the ingestion module's own globals are touched;
+    the real stdlib ``datetime`` module used everywhere else is not."""
     fake_dt = types.SimpleNamespace(datetime=_FixedClock, UTC=dt.UTC, date=dt.date)
     monkeypatch.setattr(ingestion_vix, "dt", fake_dt)
-    monkeypatch.setattr(api_main, "dt", fake_dt)
+    monkeypatch.setitem(
+        api_main.app.dependency_overrides, deps.get_now, lambda: _FixedClock.now(dt.UTC)
+    )
     yield
 
 
@@ -117,13 +128,18 @@ def test_ingest_default_and_api_default_both_derive_from_utc_clock(
     #    the *same* UTC date, so the snapshot just committed under today's
     #    UTC date is immediately visible -- this is the exact bug shape: a
     #    freshly-ingested snapshot invisible to a same-day default read.
-    api_main.get_lake_store.cache_clear()
-    api_main.app.dependency_overrides[api_main.get_lake_store] = lambda: store
+    #
+    #    A later partition, one day past the clock, carrying one more row: a
+    #    route that ignores the clock and reads the real date sees it.
+    later = _fixture_raw(STRETCH_WINDOW + 2, start=EXPECTED_UTC_DATE + dt.timedelta(days=1))
+    ingestion_vix.ingest_vix(store, raw=later, ingest_date=EXPECTED_UTC_DATE + dt.timedelta(days=1))
+    deps.get_lake_store.cache_clear()
+    api_main.app.dependency_overrides[deps.get_lake_store] = lambda: store
     try:
         with TestClient(api_main.app) as client:
             resp = client.get("/api/vix/stretch")
     finally:
-        api_main.app.dependency_overrides.pop(api_main.get_lake_store, None)
+        api_main.app.dependency_overrides.pop(deps.get_lake_store, None)
 
     assert resp.status_code == 200, (
         "default as_of did not see the snapshot ingest_vix just committed under "

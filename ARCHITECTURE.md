@@ -185,13 +185,17 @@ src/tail_lab/
     │                          # since batch 1; routers/ does not exist yet.
     ├── main.py                 # Composition root: lifespan, middleware,
     │                           # exception handlers, router includes.
-    ├── deps.py                 # (ADR 0037, batch 1) The shared dependencies:
-    │                           # get_lake_store (one cached lake store),
-    │                           # get_settings (read fresh), get_now/NowDep +
-    │                           # AsOfDep, AssetQuery. Marks uses all but SettingsDep;
-    │                           # putlab, main and ingest import its
-    │                           # get_lake_store as their own.
-    ├── auth.py                 # The bearer-token policy and RequireToken.
+    ├── deps.py                 # (ADR 0037, batches 1-2) The shared dependencies:
+    │                           # one cached store each (LakeStoreDep, MemoryDep,
+    │                           # FeedbackDep, QuarantineDep), SettingsDep (read
+    │                           # fresh), get_now/NowDep + AsOfDep, AssetQuery.
+    │                           # Every router outside putlab_routes takes its
+    │                           # inputs from it; putlab_routes imports its
+    │                           # get_lake_store as its own until batch 4, and
+    │                           # main uses it for the lifespan warm.
+    ├── auth.py                 # The bearer-token policy and RequireToken, a
+    │                           # dependency over SettingsDep: auth imports
+    │                           # deps, never the reverse.
     ├── memo.py                 # RefreshingMemo, the one cache type.
     ├── schemas.py              # Response models.
     ├── ingest_routes.py        # Write/admin routes: not surfaces, so they

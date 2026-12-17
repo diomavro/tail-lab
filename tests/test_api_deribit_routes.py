@@ -1,8 +1,8 @@
 """The Deribit write route and its status check (``api/deribit_routes``,
 ``docs/adr/0032``).
 
-Every test here overrides BOTH ``get_lake_store`` and
-``get_quarantine_blobs`` onto one tmp root, so a file-set snapshot of that
+Every test here overrides BOTH ``deps.get_lake_store`` and
+``deps.get_quarantine_blobs`` onto one tmp root, so a file-set snapshot of that
 root sees everything the route could write -- and nothing can reach the
 production lake the checkout's ``.env`` points at.
 """
@@ -15,7 +15,6 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Iterator
 from pathlib import Path
 from typing import get_type_hints
 
@@ -26,7 +25,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from tail_lab.api import deribit_routes
+from tail_lab.api import deps, deribit_routes
 from tail_lab.api.main import app
 from tail_lab.api.schemas import DeribitOptionRow, DeribitSnapshotRequest, DeribitSnapshotResponse
 from tail_lab.config import Settings
@@ -80,18 +79,25 @@ def _settings(token: str | None) -> Settings:
     return Settings(_env_file=None, feedback_token=token, code_sha=ROUTE_SHA)  # type: ignore[call-arg]
 
 
+def _at(monkeypatch: pytest.MonkeyPatch, now: dt.datetime) -> None:
+    """Move the API's one clock (``deps.get_now``) for the rest of the test."""
+    monkeypatch.setitem(app.dependency_overrides, deps.get_now, lambda: now)
+
+
+def _token(monkeypatch: pytest.MonkeyPatch, token: str | None) -> None:
+    """The gate's settings, through ``SettingsDep``'s one key."""
+    monkeypatch.setitem(app.dependency_overrides, deps.get_settings, lambda: _settings(token))
+
+
 @pytest.fixture
-def client(lake: Lake, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    app.dependency_overrides[deribit_routes.get_lake_store] = lambda: lake.store
-    app.dependency_overrides[deribit_routes.get_quarantine_blobs] = lambda: lake.blobs
-    monkeypatch.setattr(deribit_routes, "_utcnow", lambda: NOW)
-    monkeypatch.setattr(deribit_routes, "get_settings", lambda: _settings(None))
-    monkeypatch.setattr("tail_lab.api.auth.get_settings", lambda: _settings(TOKEN))
-    try:
-        yield TestClient(app, raise_server_exceptions=False)
-    finally:
-        app.dependency_overrides.pop(deribit_routes.get_lake_store, None)
-        app.dependency_overrides.pop(deribit_routes.get_quarantine_blobs, None)
+def client(lake: Lake, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    # setitem, so every override set here or in a test is undone at teardown.
+    monkeypatch.setitem(app.dependency_overrides, deps.get_lake_store, lambda: lake.store)
+    monkeypatch.setitem(app.dependency_overrides, deps.get_quarantine_blobs, lambda: lake.blobs)
+    _at(monkeypatch, NOW)
+    # One Settings for the gate and the code_sha stamp, as in a request.
+    _token(monkeypatch, TOKEN)
+    return TestClient(app, raise_server_exceptions=False)
 
 
 def _auth(token: str = TOKEN) -> dict[str, str]:
@@ -163,13 +169,12 @@ def test_an_out_of_range_creation_timestamp_is_a_422(client: TestClient) -> None
 
 
 def test_token_unset_is_404(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("tail_lab.api.auth.get_settings", lambda: _settings(None))
+    _token(monkeypatch, None)
     assert post(client, "BTC", body(records(5)))["status"] == 404
 
 
 def test_auth_runs_before_the_book_lookup(client: TestClient) -> None:
-    """A wrong token on an UNKNOWN book is 401, not 404. The body is valid
-    and fresh, or it would 422 before auth ever ran."""
+    """A wrong token on an UNKNOWN book is 401, not 404."""
     resp = client.post(
         deribit_snapshot.book_url(BASE, "DOGE"), json=body(records(5)), headers=_auth("wrong")
     )
@@ -358,7 +363,7 @@ def test_no_refusal_writes_anything(
     lake.store.write_bronze(
         "deribit_options_btc", NOW.date() - dt.timedelta(days=1), pd.DataFrame({"x": [1]})
     )
-    monkeypatch.setattr(deribit_routes, "_utcnow", lambda: now)
+    _at(monkeypatch, now)
     before = lake.files()
     assert post(client, "BTC", payload)["status"] == status
     assert lake.files() == before
@@ -467,9 +472,8 @@ def test_two_concurrent_posts_commit_once(lake: Lake, monkeypatch: pytest.Monkey
     """Both requests reach the date-D exists-check together (a barrier), so
     without the lock both see False and both write. With it, the second
     waits, the barrier times out harmlessly, and it answers already-captured."""
-    monkeypatch.setattr(deribit_routes, "_utcnow", lambda: NOW)
-    monkeypatch.setattr(deribit_routes, "get_settings", lambda: _settings(None))
-    monkeypatch.setattr("tail_lab.api.auth.get_settings", lambda: _settings(TOKEN))
+    # A direct call, so no dependency runs: no gate; the clock and the
+    # settings are passed in.
     barrier = threading.Barrier(2, timeout=1)
     real = lake.store.bronze_partition_exists
 
@@ -487,7 +491,12 @@ def test_two_concurrent_posts_commit_once(lake: Lake, monkeypatch: pytest.Monkey
 
     def call() -> None:
         out = deribit_routes.ingest_deribit_options(
-            "btc", request, authorization=f"Bearer {TOKEN}", store=lake.store, blobs=lake.blobs
+            "btc",
+            request,
+            store=lake.store,
+            blobs=lake.blobs,
+            now=NOW,
+            settings=_settings(None),
         )
         answers.append(out.committed)
 
@@ -528,7 +537,7 @@ FAR = NOW + dt.timedelta(days=400)
 def test_status_counts_staleness_and_gaps_per_book(
     client: TestClient, lake: Lake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(deribit_routes, "_utcnow", lambda: FAR)
+    _at(monkeypatch, FAR)
     today = FAR.date()
     _seed(lake, "BTC", today - dt.timedelta(days=4), today - dt.timedelta(days=2), today)
     _seed(lake, "ETH", today - dt.timedelta(days=3))
@@ -544,7 +553,7 @@ def test_status_counts_staleness_and_gaps_per_book(
 def test_status_missing_days_is_one_for_one_gap(
     client: TestClient, lake: Lake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(deribit_routes, "_utcnow", lambda: FAR)
+    _at(monkeypatch, FAR)
     today = FAR.date()
     _seed(lake, "USDC", today - dt.timedelta(days=2), today)
     usdc = client.get("/api/ingest/deribit-options/status").json()["books"]["usdc"]
@@ -731,12 +740,12 @@ def test_the_capture_read_ignores_a_stale_as_of_resolution(
     of D" while only D - 1 existed, a cached read would report D - 1's
     capture for D. The capture read must name partition D itself."""
     day_ms = 86_400_000
-    monkeypatch.setattr(deribit_routes, "_utcnow", lambda: NOW - dt.timedelta(days=1))
+    _at(monkeypatch, NOW - dt.timedelta(days=1))
     assert post(client, "BTC", body(records(20, creation_timestamp_ms=CREATED_MS - day_ms)))[
         "committed"
     ]
     lake.store.read_bronze_column_as_of("deribit_options_btc", NOW.date(), "observed_at")
-    monkeypatch.setattr(deribit_routes, "_utcnow", lambda: NOW)
+    _at(monkeypatch, NOW)
     assert post(client, "BTC", body(records(20)))["committed"] is True
     again = post(client, "BTC", body(records(20)))
     assert again["captured_observed_at_ms"] == CREATED_MS
