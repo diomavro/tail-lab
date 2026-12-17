@@ -100,8 +100,8 @@ def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-#: Every route behind the token, and only those. A new write route, or one
-#: that grows its own copy of the gate (three byte-equivalent copies are what
+#: Every route behind the token, and only those. A gated route that loses the
+#: gate, or grows its own copy of it (three byte-equivalent copies are what
 #: this module replaced), changes this set and fails the test below.
 GATED = {
     ("POST", "/api/putlab/memory/record"),
@@ -112,6 +112,15 @@ GATED = {
     ("POST", "/api/ingest/deribit-options/{currency}"),
 }
 
+
+#: The writes that are public on purpose: the feedback window's note (``docs/
+#: adr/0014``: no login exists to gate it behind) and the Book's portfolio
+#: backtest, a public read that takes its legs as a JSON body. A new write route
+#: must join this list or ``GATED``, which is a decision someone has to make.
+PUBLIC_WRITES = {
+    ("POST", "/api/feedback"),
+    ("POST", "/api/putlab/portfolio"),
+}
 
 #: Every module that defines routes. The completeness check below holds this
 #: list to what the app actually serves, so a new router cannot be missed.
@@ -151,3 +160,13 @@ def test_every_token_route_depends_on_the_one_gate() -> None:
         for method in route.methods
     }
     assert gated == GATED
+
+
+def test_every_write_route_is_gated_or_declared_public() -> None:
+    writes = {
+        (method, route.path)
+        for route in _api_routes()
+        for method in route.methods
+        if method not in {"GET", "HEAD", "OPTIONS"}
+    }
+    assert writes - GATED == PUBLIC_WRITES
