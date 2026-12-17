@@ -12,8 +12,9 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from tail_lab.api.deps import get_lake_store, get_memory_store
+from tail_lab.api.deps import get_lake_store, get_memory_store, get_settings
 from tail_lab.api.main import app
+from tail_lab.config import Settings
 from tail_lab.contracts.ohlcv import dataset_id
 from tail_lab.lake.blob_store import BlobStore
 from tail_lab.lake.store import DeltaLakeStore
@@ -218,3 +219,22 @@ def test_a_ticker_that_fails_the_pattern_is_a_422_on_both_routes(
     auth = {"Authorization": f"Bearer {TOKEN}"}
     assert client.post("/api/putlab/memory/record", params=params, headers=auth).status_code == 422
     assert client.get("/api/putlab/memory", params=params).status_code == 422
+
+
+def test_a_record_s_log_line_carries_the_settings_code_sha(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The run log names the deployed revision (STANDARDS §f), read through
+    ``SettingsDep`` like the token, so one override sets both."""
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        feedback_token=TOKEN, code_sha="memory-sha-pinned"
+    )
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    with caplog.at_level("INFO", logger="tail_lab.api.putlab.memory"):
+        resp = client.post("/api/putlab/memory/record", params=_RULE, headers=auth)
+    assert resp.status_code == 200
+    lines = [
+        r.getMessage() for r in caplog.records if "event=putlab.memory.record" in r.getMessage()
+    ]
+    assert len(lines) == 1
+    assert "code_sha=memory-sha-pinned" in lines[0]
