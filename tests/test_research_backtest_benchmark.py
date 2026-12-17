@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -57,14 +58,30 @@ def _closes(n: int) -> np.ndarray:
     return np.clip(100 + np.cumsum(rng.normal(0, 1.0, size=n)), 20, None)
 
 
-def _seed_panel(store: DeltaLakeStore, day: dt.date, *, n: int) -> None:
-    """SPY's optionsDX panel: 30 sessions before ``_seed_ohlcv``'s first,
-    then its first 40 at the same spot, so the splice's seam accepts it."""
+#: How the panel relates to SPY's OHLCV. ``splice``: 30 sessions before its
+#: first, then its first 40 at the same spot, so the seam accepts it and the
+#: prehistory is spliced on. The other three consult the panel and splice
+#: nothing, by each of the splice's three refusals: ``late`` starts on OHLCV's
+#: first session (nothing earlier); ``refused`` sits at 1.37x OHLCV (no clean
+#: split factor, so the seam is refused); ``gap`` ends its early sessions more
+#: than ``MAX_SESSION_GAP`` before OHLCV starts (the hole leaves nothing).
+PanelKind = Literal["splice", "late", "refused", "gap"]
+
+
+def _seed_panel(store: DeltaLakeStore, day: dt.date, *, n: int, kind: PanelKind = "splice") -> None:
+    """SPY's optionsDX panel against ``_seed_ohlcv``'s SPY closes (``PanelKind``)."""
     closes = _closes(n)
     ohlcv_days = pd.date_range(end=day, periods=n, freq="B")
-    early = pd.bdate_range(end=ohlcv_days[0] - pd.Timedelta(days=1), periods=30)
+    if kind == "late":
+        early: list[pd.Timestamp] = []
+    else:
+        last_early = ohlcv_days[0] - pd.Timedelta(days=30 if kind == "gap" else 1)
+        early = list(pd.bdate_range(end=last_early, periods=30))
+    scale = 1.37 if kind == "refused" else 1.0
     days = [*early, *ohlcv_days[:40]]
-    spots = [closes[0] * (1 + 0.001 * i) for i in range(30)] + list(closes[:40])
+    spots = [closes[0] * scale * (1 + 0.001 * i) for i in range(len(early))] + [
+        c * scale for c in closes[:40]
+    ]
     rows = [
         _row(
             underlying="SPY",
@@ -78,9 +95,31 @@ def _seed_panel(store: DeltaLakeStore, day: dt.date, *, n: int) -> None:
     store.write_bronze(PANEL, day, pd.DataFrame(rows))
 
 
+def _seed_qqq(store: DeltaLakeStore, day: dt.date, *, n: int) -> None:
+    """QQQ on its own random walk, so its closes can never stand in for SPY's."""
+    rng = np.random.default_rng(seed=23)
+    closes = np.clip(300 + np.cumsum(rng.normal(0.3, 2.0, size=n)), 50, None)
+    store.write_bronze(
+        dataset_id("qqq"),
+        day,
+        pd.DataFrame(
+            {
+                "symbol": "QQQ",
+                "trade_date": pd.date_range(end=day, periods=n, freq="B"),
+                "open": closes,
+                "high": closes * 1.002,
+                "low": closes * 0.998,
+                "close": closes,
+                "volume": np.full(n, 1_000_000, dtype=int),
+                "adj_close": closes,
+            }
+        ),
+    )
+
+
 def _seed_day(store: DeltaLakeStore, day: dt.date, *, n: int, panel: bool = True) -> None:
     _seed_ohlcv(store, "spy", day, n=n)
-    _seed_ohlcv(store, "qqq", day, n=n)
+    _seed_qqq(store, day, n=n)
     if panel:
         _seed_panel(store, day, n=n)
 
@@ -111,7 +150,7 @@ def test_the_hurdle_is_the_trailing_windows_buy_and_hold(tmp_path: Path) -> None
 
 def test_no_benchmark_known_is_no_hurdle_and_no_citation(tmp_path: Path) -> None:
     store = DeltaLakeStore(tmp_path)
-    _seed_ohlcv(store, "qqq", DAY, n=N)
+    _seed_qqq(store, DAY, n=N)
     assert buy_and_hold(store, DAY, YEARS) == BuyAndHold(None, None, ())
 
 
@@ -152,6 +191,85 @@ def test_a_window_starting_at_a_zero_close_is_no_hurdle(tmp_path: Path) -> None:
     got = buy_and_hold(store, DAY, YEARS)
     assert (got.total, got.annualized) == (None, None)
     assert got.snapshot_ids == (store.bronze_snapshot_id(dataset_id("spy"), DAY),)
+
+
+def test_a_window_longer_than_ohlcv_reaches_the_panel_prehistory(tmp_path: Path) -> None:
+    """``years`` reaching past OHLCV's first session runs into the panel's
+    spliced prehistory (the seam's basis is 1 here, so the panel's spots are
+    the path as written): the hurdle starts on a panel session."""
+    store = DeltaLakeStore(tmp_path)
+    _seed_day(store, DAY, n=N)
+    years = 1.35  # 340 sessions: 320 of OHLCV and the last 20 of the panel's 30
+    closes = _closes(N)
+    first = closes[0] * (1 + 0.001 * (30 - (round(years * 252) - N)))
+    total = float(closes[-1] / first - 1.0)
+
+    got = buy_and_hold(store, DAY, years)
+
+    assert got.total == pytest.approx(total)
+    assert got.annualized == pytest.approx(annualized_return(total, years))
+    # OHLCV alone would have started the window on its own first close.
+    assert got.total != pytest.approx(float(closes[-1] / closes[0] - 1.0))
+
+
+@pytest.mark.parametrize("kind", ["late", "refused", "gap"])
+def test_a_panel_consulted_but_not_spliced_is_still_cited(
+    tmp_path: Path, kind: PanelKind, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The panel was read, so it is cited, whether or not the splice used it
+    (``with_panel_prehistory_cited``). Each kind refuses the splice its own
+    way; the hurdle is then OHLCV's alone, even over a window long enough to
+    have reached a prehistory."""
+    store = DeltaLakeStore(tmp_path)
+    _seed_ohlcv(store, "spy", DAY, n=N)
+    _seed_panel(store, DAY, n=N, kind=kind)
+    closes = _closes(N)
+
+    with caplog.at_level("INFO", logger=quote_fills.__name__):
+        got = buy_and_hold(store, DAY, 2.0)
+
+    assert got.snapshot_ids == (
+        store.bronze_snapshot_id(dataset_id("spy"), DAY),
+        store.bronze_snapshot_id(PANEL, DAY),
+    )
+    assert got.total == pytest.approx(float(closes[-1] / closes[0] - 1.0))
+    messages = " ".join(r.getMessage() for r in caplog.records)
+    assert "price_prehistory.spliced" not in messages
+    assert ("price_prehistory.refused" in messages) == (kind == "refused")
+
+
+@pytest.mark.parametrize("kind", ["splice", "late", "refused", "gap"])
+def test_the_backtest_route_cites_the_consulted_panel_for_another_asset(
+    tmp_path: Path, kind: PanelKind
+) -> None:
+    """Through ``/api/putlab/backtest``: a QQQ run cites SPY's panel beside
+    SPY's OHLCV whenever the benchmark read consulted it."""
+    from fastapi.testclient import TestClient
+
+    from tail_lab.api.deps import get_lake_store
+    from tail_lab.api.main import app
+    from tail_lab.api.memo import reset_all
+
+    store = DeltaLakeStore(tmp_path)
+    _seed_ohlcv(store, "spy", DAY, n=N)
+    _seed_qqq(store, DAY, n=N)
+    _seed_panel(store, DAY, n=N, kind=kind)
+    reset_all()
+    app.dependency_overrides[get_lake_store] = lambda: store
+    try:
+        body = (
+            TestClient(app)
+            .get("/api/putlab/backtest", params={"asset": "qqq", "as_of": DAY.isoformat()})
+            .json()
+        )
+    finally:
+        app.dependency_overrides.pop(get_lake_store, None)
+        reset_all()
+    assert body["snapshot_ids"] == [
+        store.bronze_snapshot_id(dataset_id("qqq"), DAY),
+        store.bronze_snapshot_id(dataset_id("spy"), DAY),
+        store.bronze_snapshot_id(PANEL, DAY),
+    ]
 
 
 # --- point in time --------------------------------------------------------------
@@ -356,7 +474,7 @@ def test_citing_the_benchmark_costs_no_extra_lake_call(
     tmp_path: Path, asset: str, panel: bool, spy: bool
 ) -> None:
     store = _CountingQueries(tmp_path)
-    _seed_ohlcv(store, "qqq", DAY, n=N)
+    _seed_qqq(store, DAY, n=N)
     if spy:
         _seed_ohlcv(store, "spy", DAY, n=N)
     if panel:
