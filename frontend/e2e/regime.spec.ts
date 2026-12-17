@@ -1,6 +1,7 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { REGIMES } from './fixtures/putlab'
 import { mockPutLabApi } from './fixtures/mock-api'
+import { openPanel } from './panel'
 
 // The regime backdrop every verdict is read against.
 //
@@ -66,4 +67,47 @@ test('the residual names the model it measures', async ({ page }) => {
   await expect(page.getByText(/Black–Scholes at the VIX, replicating Cboe’s PPUT/)).toBeVisible()
   // The fixture's PPUT residuals are positive in calm and negative in crisis.
   await expect(page.getByText(/flips sign/)).toBeVisible()
+})
+
+test.describe('a residual is shown only for the strike and tenor it was measured at', () => {
+  // The residuals are the shell's accuracy read, keyed on the rail. For one
+  // debounce after a strike change that read still holds the previous
+  // strike's answer; the tab shows it as measuring, never under the new rail.
+  // Hold the 10% read open so the in-between state stays on screen, and read
+  // the panel once, inside the debounce: a retrying assertion would simply
+  // wait the old answer out and pass without the guard.
+  const rail = (page: Page) => page.getByRole('complementary', { name: 'Position controls' })
+  const holdTenPct = (page: Page) =>
+    page.route(
+      (url) => url.pathname === '/api/putlab/accuracy' && url.searchParams.get('moneyness_pct') === '10',
+      () => {},
+    )
+
+  test('the previous strike’s residuals and program', async ({ page }) => {
+    await holdTenPct(page)
+    await expect(openPanel(page).getByText('+2.19%/yr residual')).toBeVisible()
+    await expect(openPanel(page)).toContainText('PPUT is the program nearest the strike and tenor')
+    await rail(page).getByRole('radiogroup', { name: 'Strike presets' }).getByText('10%').click()
+    const text = (await openPanel(page).textContent()) ?? ''
+    expect(text).not.toContain('%/yr residual')
+    expect(text).not.toContain('PPUT is the program nearest')
+    expect(text).toContain('residual: measuring…')
+  })
+
+  test('the previous strike’s failure', async ({ page }) => {
+    await page.route(
+      (url) => url.pathname === '/api/putlab/accuracy' && url.searchParams.get('moneyness_pct') === '5',
+      (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"boom"}' }),
+    )
+    await holdTenPct(page)
+    // The beforeEach's page read the 5% residuals before this route was set.
+    await page.reload()
+    await page.getByRole('tab', { name: 'Regime' }).click()
+    await expect(openPanel(page).getByRole('alert')).toContainText('The residuals could not be read:')
+    await rail(page).getByRole('radiogroup', { name: 'Strike presets' }).getByText('10%').click()
+    const text = (await openPanel(page).textContent()) ?? ''
+    expect(text).not.toContain('could not be read')
+    expect(text).not.toContain('request failed')
+    expect(text).toContain('residual: measuring…')
+  })
 })

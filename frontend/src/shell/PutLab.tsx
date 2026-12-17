@@ -160,6 +160,7 @@ export function PutLab() {
     backtest,
     regimeVerdict,
     accuracy,
+    regimeAccuracy,
     sweep,
     cadence,
     dataQuality,
@@ -239,7 +240,7 @@ export function PutLab() {
       case 'bakeoff':
         return <BakeOffView controls={controls} headline={signalHeadline} />
       case 'regime':
-        return <RegimeView regimes={market.regimes} vix={vix} accuracy={accuracy} />
+        return <RegimeView regimes={market.regimes} vix={vix} accuracy={regimeAccuracy} />
       case 'marks':
         return <MarksView key={controls.asset} asset={controls.asset} regimes={regimes} />
       case 'surface':

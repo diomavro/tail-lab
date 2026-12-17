@@ -22,6 +22,10 @@ import { bandShare, residualNote, residualSign, residualsOf, timelineSummary } f
  * (B1, docs/adr/0038): still loading, failed (the shell reads it once, so a
  * failure is final until a reload), or read but empty. A "Loading" that never
  * ends is not one of them.
+ *
+ * `accuracy` is the shell's residuals read for the rail's strike and tenor
+ * only: one made at the previous strike shows as measuring, never under the
+ * new one (shell/keyedState.ts's shownFor).
  */
 
 interface Props {
