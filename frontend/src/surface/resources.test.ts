@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { SurfaceResponse, VolSurfaceResponse } from '../api/surface'
 import type { Clock, ReadState } from '../shared/resource'
-import { sessionShown, smiles, surfaceSession, type SurfaceParams } from './resources'
+import { sessionShown, shownFor, smiles, surfaceSession, type SurfaceParams } from './resources'
 
 /* The Surface tab's two reads, driven through the real fetchers with a fake
  * `fetch` (docs/adr/0038 batch 5), and what the dateline may print of one. */
@@ -182,5 +182,36 @@ describe('sessionShown', () => {
     expect(sessionShown({ status: 'loading', key }, SPY)).toBeNull()
     expect(sessionShown({ status: 'absent', key, httpStatus: 404, message: 'x' }, SPY)).toBeNull()
     expect(sessionShown({ status: 'error', key, httpStatus: 503, message: 'x' }, SPY)).toBeNull()
+  })
+})
+
+describe('shownFor', () => {
+  const qqq = surfaceSession.key({ ...SPY, asset: 'qqq' })
+  const tsla = surfaceSession.key({ ...SPY, asset: 'tsla' })
+
+  test("the previous name's 404 or error is never worded under the new name: it shows as loading", () => {
+    const absent: ReadState<SurfaceResponse> = { status: 'absent', key: qqq, httpStatus: 404, message: 'x' }
+    expect(shownFor(absent, tsla)).toEqual({ status: 'loading', key: tsla })
+    const failed: ReadState<SurfaceResponse> = { status: 'error', key: qqq, httpStatus: 503, message: 'no chain for qqq' }
+    expect(shownFor(failed, tsla)).toEqual({ status: 'loading', key: tsla })
+    // The Smile's key is the name alone; the rule is the same.
+    expect(shownFor({ status: 'absent', key: 'qqq', httpStatus: 404, message: 'x' }, 'tsla')).toEqual({
+      status: 'loading',
+      key: 'tsla',
+    })
+  })
+
+  test("this key's own failure is shown as it is", () => {
+    const absent: ReadState<SurfaceResponse> = { status: 'absent', key: tsla, httpStatus: 404, message: 'x' }
+    expect(shownFor(absent, tsla)).toBe(absent)
+    const failed: ReadState<SurfaceResponse> = { status: 'error', key: tsla, httpStatus: 503, message: 'y' }
+    expect(shownFor(failed, tsla)).toBe(failed)
+  })
+
+  test('a payload held through the debounce, and a loading state, pass through unchanged', () => {
+    const held: ReadState<SurfaceResponse> = { status: 'ready', key: qqq, data: session('qqq', 5), stale: true }
+    expect(shownFor(held, tsla)).toBe(held)
+    const loading: ReadState<SurfaceResponse> = { status: 'loading', key: qqq }
+    expect(shownFor(loading, tsla)).toBe(loading)
   })
 })

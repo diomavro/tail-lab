@@ -32,6 +32,7 @@ import {
   strikeAxis,
   survivalAt,
 } from './reading'
+import { shownFor, smiles, surfaceSession } from './resources'
 import { SmileSection } from './SmileSection'
 
 /* The Surface: the market's implied tail index beside the realised one.
@@ -558,8 +559,8 @@ function SurfaceCaveat({ s }: { s: SurfaceReading }) {
 // -------------------------------------------------------------------- view --
 
 export function SurfaceView({
-  surface,
-  smile,
+  surface: read,
+  smile: smileRead,
   controls,
   narrow,
 }: {
@@ -568,6 +569,10 @@ export function SurfaceView({
   controls: PutLabControls
   narrow: boolean
 }) {
+  // Only the controls' own key may be worded with the rail's name: the
+  // previous name's failure shows as loading until this one's read settles.
+  const surface = shownFor(read, surfaceSession.key(controls))
+  const smile = shownFor(smileRead, smiles.key(controls))
   const head = (
     <div>
       <h2 className="pl-view-title">Surface</h2>
