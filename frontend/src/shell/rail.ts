@@ -21,7 +21,8 @@ export const RAIL: Record<TabId, readonly RailSection[]> = {
   // (read_surface), so both stay; years never enter.
   surface: ['universe', 'strike', 'tenor'],
   // Owns its own basket and window (Portfolio.tsx); it seeds that window from
-  // the shared years once, at mount, and never reads the controls again.
+  // the shared years once, at mount, and never reads the controls again (the
+  // shell keys it on them, so a years change elsewhere re-seeds it).
   portfolio: [],
   // Reads nothing from the controls; its plan inputs are page-scoped.
   book: [],
@@ -30,7 +31,7 @@ export const RAIL: Record<TabId, readonly RailSection[]> = {
   // (accuracy.select_reference), so those two drive numbers on this tab.
   regime: ['strike', 'tenor'],
   // Marks picks its own name: its list is every name with a quote, not the
-  // screened universe.
+  // screened universe. It opens on the rail's name (the shell keys it on it).
   marks: [],
   glossary: [],
   // Reads nothing from the controls: its figures are a committed study.

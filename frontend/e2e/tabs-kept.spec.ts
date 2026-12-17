@@ -152,6 +152,77 @@ test.describe('a round trip keeps the tab', () => {
   })
 })
 
+// A view that seeds its own input from a shared control at mount still reads
+// that control: kept mounted, it would otherwise open on whatever it saw first.
+test.describe('a kept tab still opens on the shared controls', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockPutLabApi(page)
+    await page.goto('/')
+  })
+
+  const rail = (page: Page) => page.getByRole('complementary', { name: 'Position controls' })
+
+  test("Marks keeps its own pick on a round trip, opens on the rail's name once that changes, and never reads while hidden", async ({ page }) => {
+    const marks = record(page, '/api/putlab/marks')
+    const names = () => marks.map((u) => u.searchParams.get('symbol'))
+    await openTab(page, 'Marks')
+    const name = openPanel(page).getByLabel('Name')
+    await expect(name).toHaveValue('spy')
+    await name.selectOption('tsla')
+    await expect.poll(names).toContain('tsla')
+
+    // Untouched, a round trip keeps the reader's pick.
+    await roundTrip(page, 'Marks', 'Regime')
+    await expect(name).toHaveValue('tsla')
+
+    // QQQ picked on the Workspace: the hidden Marks reads nothing for it...
+    await openTab(page, 'Workspace')
+    const workspaceRead = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === '/api/putlab/backtest' && new URL(r.url()).searchParams.get('asset') === 'qqq',
+    )
+    await rail(page).locator('.pl-list-row', { hasText: 'QQQ' }).click()
+    await workspaceRead
+    expect(names()).not.toContain('qqq')
+
+    // ...and opens on it, and reads it, when shown.
+    await openTab(page, 'Marks')
+    await expect(name).toHaveValue('qqq')
+    await expect.poll(names).toContain('qqq')
+    await expect(openPanel(page).getByTestId('marks-hero')).toBeVisible()
+  })
+
+  test("the Portfolio's window follows a years change made on the Workspace", async ({ page }) => {
+    await openTab(page, 'Portfolio')
+    const years = openPanel(page).getByLabel('Years')
+    await expect(years).toHaveValue('4')
+    await roundTrip(page, 'Portfolio', 'Workspace')
+    await expect(years).toHaveValue('4')
+
+    await openTab(page, 'Workspace')
+    await rail(page).getByRole('radiogroup', { name: 'Rolled over' }).getByText('2y').click()
+    await openTab(page, 'Portfolio')
+    await expect(years).toHaveValue('2')
+  })
+
+  test('a read a tab started is aborted when the tab hides, not left to land out of sight', async ({ page }) => {
+    // Marks reads its name in an effect; hiding the tab tears the effect down.
+    // Every read is counted, not just one: React's dev StrictMode mounts each
+    // effect twice, so one read is aborted at mount whatever hiding does.
+    const isMarks = (r: Request) => new URL(r.url()).pathname === '/api/putlab/marks'
+    const started: Request[] = []
+    const failed: Request[] = []
+    page.on('request', (r) => isMarks(r) && started.push(r))
+    page.on('requestfailed', (r) => isMarks(r) && failed.push(r))
+    await page.route('**/api/putlab/marks?*', () => {
+      // Never answered: only the page can end it.
+    })
+    await openTab(page, 'Marks')
+    await expect.poll(() => started.length - failed.length).toBe(1)
+    await openTab(page, 'Regime')
+    await expect.poll(() => started.filter((r) => !failed.includes(r)).length).toBe(0)
+  })
+})
+
 test.describe('the market-wide reads say when they fail (B1)', () => {
   test('a failed regimes read is an error on the Regime tab, not a "Loading" that never ends', async ({ page }) => {
     await mockPutLabApi(page, { fail: ['/api/putlab/regimes'] })

@@ -208,6 +208,11 @@ export function PutLab() {
 
   const railSections = RAIL[tab]
 
+  // A view that seeds its own input from a shared control once, at mount,
+  // carries that control as its key: <Activity> keeps a tab mounted, so
+  // without the key a control changed on another tab would never reach it.
+  // An untouched round trip keeps the tab as it was; a changed control
+  // re-seeds it, as the remount on every visit used to.
   const view = (id: TabId): ReactNode => {
     switch (id) {
       case 'workspace':
@@ -229,7 +234,7 @@ export function PutLab() {
           />
         )
       case 'portfolio':
-        return <PortfolioView universe={universe} controls={controls} />
+        return <PortfolioView key={controls.years} universe={universe} controls={controls} />
       case 'book':
         return <OverlayView narrow={narrow} />
       case 'bakeoff':
@@ -237,7 +242,7 @@ export function PutLab() {
       case 'regime':
         return <RegimeView regimes={market.regimes} vix={vix} accuracy={accuracy} />
       case 'marks':
-        return <MarksView asset={controls.asset} regimes={regimes} />
+        return <MarksView key={controls.asset} asset={controls.asset} regimes={regimes} />
       case 'surface':
         return <SurfaceView surface={surface} smile={smile} controls={controls} narrow={narrow} />
       case 'glossary':
