@@ -1,6 +1,6 @@
 import type { HedgeOverlayResponse, OverlayWindow, ProgramOverlay, SizingAnswer } from '../api/book'
-import { dots, poly, type Label, type Pt } from '../components/putlab/chart'
-import { ChartLabels } from '../components/putlab/ChartLabels'
+import { dots, poly, type Label, type Pt } from '../shared/chart'
+import { ChartLabels } from '../shared/ChartLabels'
 import { ConceptInfo } from '../components/putlab/ConceptInfo'
 import { Th } from '../components/putlab/Th'
 import { bp, inWords, pct } from './planFormat'

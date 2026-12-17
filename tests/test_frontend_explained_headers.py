@@ -24,7 +24,7 @@ SRC = Path(__file__).resolve().parents[1] / "frontend/src"
 ALLOWED_NOEXPLAIN = {"index", "name", "row-label"}
 
 #: The two components that are allowed to spell the raw elements.
-WRAPPERS = {"components/putlab/Th.tsx", "components/putlab/StatK.tsx"}
+WRAPPERS = {"components/putlab/Th.tsx", "shared/StatK.tsx"}
 
 _TAG_START = re.compile(r"<th(?=[\s>/])")
 
@@ -108,7 +108,7 @@ def test_every_file_explains_every_header_and_label() -> None:
 
 def test_the_wrappers_carry_the_concept_button() -> None:
     assert "ConceptInfo" in (SRC / "components/putlab/Th.tsx").read_text()
-    stat_k = (SRC / "components/putlab/StatK.tsx").read_text()
+    stat_k = (SRC / "shared/StatK.tsx").read_text()
     assert "pl-stat-k" in stat_k and "pl-readout-k" in stat_k and "ConceptInfo" in stat_k
 
 

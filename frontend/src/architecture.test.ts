@@ -48,22 +48,11 @@ export const SURFACES = [
   'glossary',
 ] as const
 
-/** The leaves under components/ that ADR 0038 sends to shared/ (batches 2 and
- *  3). A migrated folder may import these, and nothing else, from components/. */
-export const SHARED_LEAVES = [
-  'format',
-  'chart',
-  'ChartLabels',
-  'Th',
-  'StatK',
-  'ConceptInfo',
-  'preregistered',
-  'provenance',
-  'regimeColors',
-  'signalWording',
-  'StandaloneNote',
-  'types',
-].map((leaf) => `components/putlab/${leaf}`)
+/** The leaves still under components/ that ADR 0038 sends to shared/ in batch
+ *  3 (batch 2 moved chart, ChartLabels, StatK, preregistered, provenance and
+ *  regimeColors). A migrated folder may import these, and nothing else, from
+ *  components/. */
+export const SHARED_LEAVES = ['format', 'Th', 'ConceptInfo', 'signalWording', 'StandaloneNote', 'types'].map((leaf) => `components/putlab/${leaf}`)
 
 const FETCH_CALL = /(?<![\w.])fetch\(/
 
@@ -268,6 +257,9 @@ describe('migration clause: from components/, shared leaves only', () => {
     expect(violations({ 'book/A.tsx': "import { V } from '../components/putlab/views/RegimeView'" })).toHaveLength(1)
     expect(violations({ 'shared/a.ts': "import { V } from '../components/putlab/PutLab'" })).toHaveLength(1)
     expect(violations({ 'shell/S.tsx': "import { V } from '../components/putlab/views/WorkspaceView'" })).toEqual([])
+  })
+  test('a leaf batch 2 moved to shared/ is no longer importable from components/', () => {
+    expect(violations({ 'book/A.tsx': "import { StatK } from '../components/putlab/StatK'" })).toHaveLength(1)
   })
   test('shell/ may import a leaf or a view, and nothing else, from components/', () => {
     expect(violations({ 'shell/S.tsx': "import { fmtPrice } from '../components/putlab/format'" })).toEqual([])

@@ -1,6 +1,6 @@
 import type { SignalTestResult } from '../../../api/client'
 import { BakeOff } from '../BakeOff'
-import type { ResourceState } from '../PutLab'
+import type { ResourceState } from '../../../shared/resourceState'
 import type { PutLabControls } from '../types'
 
 // "Is the screen any good?" -- the tab that tests the fragility ranking's own

@@ -5,8 +5,8 @@ import type {
 } from '../../../api/client'
 import { ConceptInfo } from '../ConceptInfo'
 import { fmtFixed } from '../format'
-import type { ResourceState } from '../PutLab'
-import { REGIME_FILL, REGIME_ORDER } from '../regimeColors'
+import type { ResourceState } from '../../../shared/resourceState'
+import { REGIME_FILL, REGIME_ORDER } from '../../../shared/regimeColors'
 import { Th } from '../Th'
 
 /* "What regime are we in?"

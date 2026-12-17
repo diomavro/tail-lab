@@ -9,7 +9,7 @@ import type {
   SignalVerdict,
   SignalVerdictStatus,
 } from '../../api/client'
-import { PREREGISTERED } from './preregistered'
+import { PREREGISTERED } from '../../shared/preregistered'
 import { deltaLabel } from './types'
 
 // Wording for the out-of-sample signal test, shared by the Bake-off headline

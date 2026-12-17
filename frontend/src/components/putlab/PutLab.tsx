@@ -29,6 +29,7 @@ import {
   type UniverseMember,
   type VixStretchResponse,
 } from '../../api/client'
+import type { ResourceState } from '../../shared/resourceState'
 import { FeedbackPanel } from '../FeedbackPanel'
 import { fmtPrice } from './format'
 import { ParamRail } from './ParamRail'
@@ -118,14 +119,9 @@ const RV_PRICED_TABS: readonly TabId[] = ['workspace', 'portfolio', 'bakeoff']
  *  the OS: which sheet a trading page prints on is the reader's call. */
 export type Sheet = 'paper' | 'plate'
 
-// One resource read (backtest / sweep / accuracy / ...). Split per-resource so
-// the tape+stats render the moment the backtest resolves even while the
-// (slower) sweep is still loading.
-export type ResourceState<T> =
-  | { status: 'loading' }
-  | { status: 'no-data' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; data: T }
+// ResourceState moved to shared/ (docs/adr/0038 batch 2); re-exported for the
+// files that still import it from here.
+export type { ResourceState }
 
 // A slider/number drag fires many onChange events per second -- wait for the
 // controls to settle before hitting the network.

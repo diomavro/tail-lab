@@ -4,9 +4,9 @@
 // measurement.
 import type { ReactNode } from 'react'
 import type { SmileSlice, SviParams, VolSurfaceResponse } from '../../../api/client'
-import { dots, poly, tickText, type Label, type Pt } from '../chart'
-import { ChartLabels } from '../ChartLabels'
-import type { ResourceState } from '../PutLab'
+import { dots, poly, tickText, type Label, type Pt } from '../../../shared/chart'
+import { ChartLabels } from '../../../shared/ChartLabels'
+import type { ResourceState } from '../../../shared/resourceState'
 import { Th } from '../Th'
 
 /** Tenors (days) the chart draws, nearest available slice to each. */

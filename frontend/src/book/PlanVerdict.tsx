@@ -1,6 +1,6 @@
 import type { PlanArm, PlanLegRow, PlanWindow, RollingSummary } from '../api/book'
-import type { Label } from '../components/putlab/chart'
-import { ChartLabels } from '../components/putlab/ChartLabels'
+import type { Label } from '../shared/chart'
+import { ChartLabels } from '../shared/ChartLabels'
 import { legName, pct, pp, share, usd } from './planFormat'
 import { Th } from '../components/putlab/Th'
 
