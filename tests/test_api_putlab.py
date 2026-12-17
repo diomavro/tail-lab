@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -2889,3 +2890,105 @@ def test_a_ticker_that_is_not_one_is_a_422_before_the_lake_is_asked(route: str) 
     finally:
         app.dependency_overrides.pop(get_lake_store, None)
     assert asked == []
+
+
+#: Every putlab_routes read that takes an as-of: (method, path, params).
+_AS_OF_ROUTES: list[tuple[str, str, dict[str, object]]] = [
+    ("GET", "/api/putlab/backtest", {"asset": "spy", "years": 1}),
+    ("GET", "/api/putlab/sweep", {"asset": "spy", "years": 1}),
+    ("GET", "/api/putlab/regime-verdict", {"asset": "spy", "years": 1}),
+    ("GET", "/api/putlab/cadence", {"asset": "spy"}),
+    ("GET", "/api/putlab/regimes", {}),
+    ("GET", "/api/putlab/data-quality", {"asset": "spy"}),
+    ("GET", "/api/putlab/accuracy", {"asset": "spy", "years": 1}),
+    ("POST", "/api/putlab/portfolio", {}),
+    ("GET", "/api/putlab/roll-schedule", {"years": 1, "top_k": 3}),
+    ("GET", "/api/putlab/roll-schedule/marked", {"years": 1, "top_k": 3}),
+    ("GET", "/api/putlab/leaderboard", {"years": 1}),
+    ("GET", "/api/putlab/metric-screen", {"years": 1, "top_k": 2}),
+    ("GET", "/api/putlab/signal-test", {"signal_years": 1}),
+    ("GET", "/api/putlab/surface", {"asset": "spy"}),
+    ("GET", "/api/putlab/strike-preview", {"asset": "spy"}),
+    ("GET", "/api/putlab/hedge-overlay", {}),
+    ("GET", "/api/putlab/book-plan", {"horizon_years": 1, "comparator": "cash"}),
+    ("GET", "/api/putlab/book-plan/model", {"horizon_years": 1}),
+]
+
+
+def _seed_as_of_day(store: DeltaLakeStore, day: dt.date, *, n: int, expiry_gap_days: int) -> None:
+    """One ingest of everything the as-of routes read, landing on ``day``."""
+    _seed_ohlcv(store, "spy", day, n=n)
+    _seed_vix(store, day, n=n)
+    _seed_chain(store, day)
+    _seed_cboe(store, day)
+    expiries = pd.to_datetime([day + dt.timedelta(days=d) for d in range(0, 90, expiry_gap_days)])
+    store.write_bronze(
+        options_expiry_dataset_id("spy"),
+        day,
+        pd.DataFrame(
+            {
+                "symbol": pd.Series(["SPY"] * len(expiries), dtype="object"),
+                "expiration_date": pd.Series(expiries, dtype="datetime64[ns]"),
+            }
+        ),
+    )
+
+
+#: A snapshot id ends in a content hash of the Delta log, which differs
+#: between two lakes holding the same rows; the date before it does not.
+_SNAPSHOT_HASH = re.compile(r"(@\d{4}-\d{2}-\d{2})#[0-9a-f]+")
+
+
+@pytest.mark.parametrize(("method", "path", "params"), _AS_OF_ROUTES, ids=lambda v: str(v))
+def test_every_route_reads_the_date_it_was_asked_for_or_the_clocks(
+    tmp_path: Path,
+    clock_at: Callable[[dt.date], None],
+    method: str,
+    path: str,
+    params: dict[str, object],
+) -> None:
+    """ADR 0037 Decision 1: the test fails when the resolution is broken.
+
+    Partitions sit on both sides of the pinned clock, and the real wall clock
+    sits on the later one. The truth is the same request served by a lake
+    holding only the earlier partition. An omitted as_of and an explicit
+    as_of of the pinned date must both equal it, so a route, a compute behind
+    its memo, or any read inside one (the accuracy's shared replication) that
+    reads the wall clock or the later partition fails. The later date's
+    answer must differ, or the route would not show the difference.
+    """
+    later = dt.datetime.now(dt.UTC).date()  # the wall clock's day
+    pinned = later - dt.timedelta(days=12)
+    earlier = later - dt.timedelta(days=24)
+    truth_lake, both_lake = DeltaLakeStore(tmp_path / "truth"), DeltaLakeStore(tmp_path / "both")
+    # Monthly listings in the earlier expiry snapshot, weekly in the later,
+    # so the cadence a date reads is visible too.
+    _seed_as_of_day(truth_lake, earlier, n=300, expiry_gap_days=30)
+    _seed_as_of_day(both_lake, earlier, n=300, expiry_gap_days=30)
+    _seed_as_of_day(both_lake, later, n=320, expiry_gap_days=7)
+    clock_at(pinned)
+    leg = {"asset": "spy", "moneyness_pct": 5, "tenor_weeks": 4, "weight": 1}
+
+    def read(lake: DeltaLakeStore, as_of: dt.date | None) -> tuple[int, str]:
+        reset_all()  # every read computes: a memo hit would prove nothing
+        app.dependency_overrides[get_lake_store] = lambda: lake
+        try:
+            client = TestClient(app)
+            if method == "POST":
+                body: dict[str, object] = {"legs": [leg], "years": 1}
+                if as_of is not None:
+                    body["as_of"] = as_of.isoformat()
+                resp = client.post(path, json=body)
+            else:
+                extra = {} if as_of is None else {"as_of": as_of.isoformat()}
+                resp = client.get(path, params={**params, **extra})
+        finally:
+            app.dependency_overrides.pop(get_lake_store, None)
+            reset_all()
+        return resp.status_code, _SNAPSHOT_HASH.sub(r"\1#", resp.text)
+
+    truth = read(truth_lake, pinned)
+    assert truth[0] == 200, truth
+    assert read(both_lake, None) == truth  # omitted: the pinned clock's date
+    assert read(both_lake, pinned) == truth  # asked for: that date, no later
+    assert read(both_lake, later) != truth  # and the later partition shows
