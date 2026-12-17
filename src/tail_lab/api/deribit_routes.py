@@ -72,8 +72,9 @@ def ingest_deribit_options(
     now: NowDep,
 ) -> DeribitSnapshotResponse:
     """Commit one Deribit book's capture. Auth first (unset 404, wrong 401),
-    then the body (malformed 422), then the book lookup (unknown 404), as on
-    the chain route. ``now`` is the request's arrival, read before the lock."""
+    then the body's schema (422), then the book lookup (unknown 404), as on
+    the chain route. A body that is not JSON at all is a 422 before auth:
+    FastAPI parses it before any dependency runs. ``now`` is the request's arrival, read before the lock."""
     book = DERIBIT_BOOKS.get(currency.upper())
     if book is None:
         raise HTTPException(status_code=404, detail=f"no Deribit book {currency!r}")

@@ -109,10 +109,12 @@ def test_the_gate_runs_before_the_body_is_validated(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Auth is a dependency (``RequireToken``), and FastAPI solves dependencies
-    before it validates the body. So an unconfigured deploy answers a
-    malformed body 404, as it answers anything else -- a 422 would describe
-    the route's fields, which is advertising that it exists -- and only a
-    caller holding the token learns what was wrong with its body."""
+    before it checks the body against its schema. So an unconfigured deploy
+    answers a body that fails the schema with 404, as it answers anything
+    else -- a 422 would describe the route's fields, which is advertising that
+    it exists -- and only a caller holding the token learns what was wrong
+    with its body. (A body that is not JSON at all is parsed before any
+    dependency runs, so it is a 422 for everyone; this test does not cover it.)"""
     malformed = {"rows": "not a list"}
     _set_token(monkeypatch, None)
     assert client.post("/api/ingest/option-chain", json=malformed).status_code == 404

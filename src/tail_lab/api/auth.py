@@ -24,10 +24,12 @@ The policy itself, unchanged from all three originals:
   than captured at import, so rotating it does not need a restart.
 
 A route takes the gate as a dependency, ``dependencies=[RequireToken]``
-(``docs/adr/0037``). FastAPI runs it before it validates the route's own query
-and body, so an unauthenticated request is refused (404 or 401) before a
-malformed one is reported (422): a route the deploy has not configured does not
-reveal its parameters either. The settings arrive as ``SettingsDep``, which a
+(``docs/adr/0037``). FastAPI runs it before it checks the route's own query and
+body against their schema, so an unauthenticated request whose body or query
+fails the schema is refused (404 or 401), not reported (422): a route the
+deploy has not configured does not reveal its fields either. A body that is not
+JSON at all is the exception: FastAPI parses it before any dependency runs, so
+that is a 422 whoever sends it. The settings arrive as ``SettingsDep``, which a
 test overrides through ``app.dependency_overrides[deps.get_settings]``.
 
 The import runs one way: this module imports ``api.deps`` for ``SettingsDep``,
