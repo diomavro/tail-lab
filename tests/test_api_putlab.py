@@ -2985,7 +2985,7 @@ def test_the_run_log_cites_the_panel_a_price_path_was_read_from(
 def test_the_sizing_log_carries_the_drawdown_bound_values() -> None:
     """The Book's run line must let a reader rebuild the bound: the interval
     in order, the clipped ratio (not w*), and the held size's reading."""
-    from tail_lab.api.putlab_routes import _sizing_fields
+    from tail_lab.research.backtest.hedge_overlay import _sizing_fields
     from tail_lab.research.backtest.hedge_sizing import size
     from tests.test_research_backtest_hedge_sizing import _inputs, _pair
 
