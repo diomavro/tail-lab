@@ -80,7 +80,7 @@ class FeedbackStore:
         return sorted(open_records, key=lambda r: r.created_at)
 
     def resolve(self, record_id: str) -> FeedbackRecord:
-        """Mark a record resolved. Raises ``LookupError`` if ``record_id``
+        """Mark a record resolved. Raises ``BlobNotFound`` if ``record_id``
         is unknown. A ``big_picture`` record is only ever resolved by this
         explicit call — no code path here resolves one automatically."""
         record = FeedbackRecord.model_validate(self._blobs.read_json(self._key(record_id)))

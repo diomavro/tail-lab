@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from tail_lab.lake.blob_store import BlobStore, write_quarantine
+from tail_lab.lake.blob_store import BlobNotFound, BlobStore, write_quarantine
+from tail_lab.lake.store import DataNotKnown
 
 
 def test_write_then_read_round_trips(tmp_path: Path) -> None:
@@ -14,10 +15,18 @@ def test_write_then_read_round_trips(tmp_path: Path) -> None:
     assert store.read_json("ops/feedback/abc.json") == {"id": "abc", "status": "open"}
 
 
-def test_read_missing_key_raises_lookup_error(tmp_path: Path) -> None:
+def test_read_missing_key_raises_blob_not_found(tmp_path: Path) -> None:
     store = BlobStore(tmp_path)
-    with pytest.raises(LookupError):
+    with pytest.raises(BlobNotFound, match="no blob at"):
         store.read_json("ops/feedback/missing.json")
+
+
+def test_blob_not_found_is_a_lookup_error_but_not_data_not_known() -> None:
+    """A record has no as-of date, so its absence is not "not known as of"
+    (``docs/adr/0037`` Decision 2): the two 404s stay separate types."""
+    assert issubclass(BlobNotFound, LookupError)
+    assert not issubclass(BlobNotFound, DataNotKnown)
+    assert not issubclass(DataNotKnown, BlobNotFound)
 
 
 def test_list_json_returns_empty_for_unwritten_prefix(tmp_path: Path) -> None:

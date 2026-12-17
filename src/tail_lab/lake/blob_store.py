@@ -32,6 +32,12 @@ import pyarrow.fs as pafs
 from tail_lab.lake.store import LAKE_WRITE_ERRORS, LakeStore, _strip_scheme
 
 
+class BlobNotFound(LookupError):
+    """No blob at the key: an unknown record id. Not a ``DataNotKnown``: a
+    record has no as-of date, so its absence is not "not known as of" a date
+    (``docs/adr/0037`` Decision 2). The API answers it with a 404 of its own."""
+
+
 class BlobStore:
     """Read/write/list individual JSON blobs.
 
@@ -84,15 +90,15 @@ class BlobStore:
             f.write(data)
 
     def read_json(self, key: str) -> dict[str, object]:
-        """Read and parse the JSON blob at ``key``. Raises ``LookupError``
-        if no blob exists at that key, ``ValueError`` if it is not a JSON
-        object."""
+        """Read and parse the JSON blob at ``key``. Raises
+        :class:`BlobNotFound` if no blob exists at that key, ``ValueError`` if
+        it is not a JSON object."""
         path = self._full_path(key)
         try:
             with self._fs.open_input_stream(path) as f:
                 data = f.read()
         except FileNotFoundError as exc:
-            raise LookupError(f"no blob at {key!r}") from exc
+            raise BlobNotFound(f"no blob at {key!r}") from exc
         return _json_object(json.loads(data), key)
 
     def list_json(self, prefix: str) -> list[dict[str, object]]:
