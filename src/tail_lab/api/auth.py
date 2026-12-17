@@ -22,29 +22,42 @@ The policy itself, unchanged from all three originals:
 - **Constant-time comparison**, so a wrong token cannot be narrowed by timing.
 - **The token is never logged**, and settings are read fresh per request rather
   than captured at import, so rotating it does not need a restart.
+
+A route takes the gate as a dependency, ``dependencies=[RequireToken]``
+(``docs/adr/0037``). FastAPI runs it before it validates the route's own query
+and body, so an unauthenticated request is refused (404 or 401) before a
+malformed one is reported (422): a route the deploy has not configured does not
+reveal its parameters either. The settings arrive as ``SettingsDep``, which a
+test overrides through ``app.dependency_overrides[deps.get_settings]``.
+
+The import runs one way: this module imports ``api.deps`` for ``SettingsDep``,
+and ``deps`` never imports this one.
 """
 
 from __future__ import annotations
 
 import secrets
+from typing import Annotated
 
-from fastapi import HTTPException
+from fastapi import Depends, Header, HTTPException
 
-from tail_lab.config import get_settings
+from tail_lab.api.deps import SettingsDep
 
-__all__ = ["require_bearer_token"]
+__all__ = ["RequireToken", "require_bearer_token"]
 
 _BEARER = "bearer "
 
 
-def require_bearer_token(authorization: str | None) -> None:
-    """Raise unless ``authorization`` carries the configured feedback token.
+def require_bearer_token(
+    settings: SettingsDep, authorization: Annotated[str | None, Header()] = None
+) -> None:
+    """Raise unless ``authorization`` carries ``settings``' feedback token.
 
-    Called directly rather than as a FastAPI ``Depends`` — which is why tests
-    patch ``tail_lab.api.auth.get_settings`` rather than overriding a
-    dependency.
+    The policy as a plain function, so a test can call it with a
+    :class:`~tail_lab.config.Settings` of its own; routes reach it through
+    :data:`RequireToken`.
     """
-    configured = get_settings().feedback_token
+    configured = settings.feedback_token
     if not configured:
         raise HTTPException(status_code=404, detail="not found")
     presented = ""
@@ -52,3 +65,7 @@ def require_bearer_token(authorization: str | None) -> None:
         presented = authorization[len(_BEARER) :].strip()
     if not presented or not secrets.compare_digest(presented, configured):
         raise HTTPException(status_code=401, detail="unauthorized")
+
+
+#: The gate as a route dependency: ``@router.post(..., dependencies=[RequireToken])``.
+RequireToken = Depends(require_bearer_token)

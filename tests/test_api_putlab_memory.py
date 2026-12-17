@@ -12,9 +12,8 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+from tail_lab.api.deps import get_lake_store, get_memory_store
 from tail_lab.api.main import app
-from tail_lab.api.putlab_memory_routes import get_lake_store as mem_get_lake_store
-from tail_lab.api.putlab_memory_routes import get_memory_store as mem_get_memory_store
 from tail_lab.contracts.ohlcv import dataset_id
 from tail_lab.lake.blob_store import BlobStore
 from tail_lab.lake.store import DeltaLakeStore
@@ -25,9 +24,9 @@ TOKEN = "test-memory-token"
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    # _require_token calls get_settings() directly (not via Depends); it builds
-    # a fresh Settings() each call, so a monkeypatched env var is enough (env
-    # takes precedence over .env in pydantic-settings).
+    # RequireToken reads SettingsDep, which builds a fresh Settings() on each
+    # request, so a monkeypatched env var is enough (env takes precedence over
+    # .env in pydantic-settings).
     monkeypatch.setenv("TAIL_LAB_FEEDBACK_TOKEN", TOKEN)
 
     lake = DeltaLakeStore(tmp_path / "lake")
@@ -57,8 +56,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     vix = 14 + 12 * (np.sin(np.linspace(0, 12, n)) + 1)
     lake.write_bronze("vix", today, pd.DataFrame({"date": dates, "close": vix}))
 
-    app.dependency_overrides[mem_get_lake_store] = lambda: lake
-    app.dependency_overrides[mem_get_memory_store] = lambda: memory
+    app.dependency_overrides[get_lake_store] = lambda: lake
+    app.dependency_overrides[get_memory_store] = lambda: memory
     try:
         yield TestClient(app)
     finally:
@@ -116,7 +115,7 @@ def test_a_dividend_measured_run_is_filed_under_its_own_hash(
     from tests.test_research_dividends import seed_tiingo_eod
 
     dividends._memo.clear()
-    lake = app.dependency_overrides[mem_get_lake_store]()
+    lake = app.dependency_overrides[get_lake_store]()
     seed_tiingo_eod(lake, ["spy"], dt.datetime.now(dt.UTC).date())
     auth = {"Authorization": f"Bearer {TOKEN}"}
     recorded = client.post("/api/putlab/memory/record", params=_RULE, headers=auth).json()
@@ -170,7 +169,7 @@ def test_a_record_cites_the_snapshot_its_prices_used_even_if_one_lands_mid_reque
     from tests.test_research_dividends import seed_tiingo_eod
 
     dividends._memo.clear()
-    lake = app.dependency_overrides[mem_get_lake_store]()
+    lake = app.dependency_overrides[get_lake_store]()
     seed_tiingo_eod(lake, ["spy"], dt.datetime.now(dt.UTC).date())
     real = type(lake).bronze_snapshot_id
     reads = {"n": 0}

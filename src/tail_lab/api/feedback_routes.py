@@ -14,45 +14,30 @@ Two-tier lifecycle, mirrored from ``tail_lab.feedback.store``:
   an ``issue`` it fixed; the UI may also call it later so Dio can retire a
   standing directive himself (not built here — see the ADR).
 
-Token check mirrors quizkit's ``admin_feedback_routes.py``: unset token ->
-404 (don't advertise the route exists on an unconfigured deploy), wrong/
-missing bearer -> 401, constant-time compare. The token is read fresh from
-settings on every request (not cached at import time) and never logged.
+The token gate is ``api/auth.py``'s ``RequireToken`` (unset token -> 404,
+wrong or missing bearer -> 401, constant-time compare, read fresh on every
+request, never logged).
 """
 
 from __future__ import annotations
 
-from functools import lru_cache
+from fastapi import APIRouter, HTTPException
 
-from fastapi import APIRouter, Depends, Header, HTTPException
-
-from tail_lab.api.auth import require_bearer_token as _require_token
+from tail_lab.api.auth import RequireToken
+from tail_lab.api.deps import FeedbackDep
 from tail_lab.api.schemas import FeedbackCreateRequest, FeedbackListResponse
-from tail_lab.config import get_feedback_store as _get_configured_feedback_store
-from tail_lab.feedback.store import FeedbackRecord, FeedbackStore
+from tail_lab.feedback.store import FeedbackRecord
 
 router = APIRouter()
 
 
-@lru_cache(maxsize=1)
-def get_feedback_store() -> FeedbackStore:
-    return _get_configured_feedback_store()
-
-
 @router.post("/api/feedback", status_code=201)
-def create_feedback(
-    body: FeedbackCreateRequest,
-    store: FeedbackStore = Depends(get_feedback_store),
-) -> FeedbackRecord:
+def create_feedback(body: FeedbackCreateRequest, store: FeedbackDep) -> FeedbackRecord:
     return store.add(body.text, body.kind)
 
 
-@router.get("/api/feedback")
-def list_feedback(
-    authorization: str | None = Header(default=None),
-    store: FeedbackStore = Depends(get_feedback_store),
-) -> FeedbackListResponse:
-    _require_token(authorization)
+@router.get("/api/feedback", dependencies=[RequireToken])
+def list_feedback(store: FeedbackDep) -> FeedbackListResponse:
     open_records = store.list_open()
     return FeedbackListResponse(
         standing=[r for r in open_records if r.kind == "big_picture"],
@@ -60,13 +45,8 @@ def list_feedback(
     )
 
 
-@router.post("/api/feedback/{feedback_id}/resolve")
-def resolve_feedback(
-    feedback_id: str,
-    authorization: str | None = Header(default=None),
-    store: FeedbackStore = Depends(get_feedback_store),
-) -> FeedbackRecord:
-    _require_token(authorization)
+@router.post("/api/feedback/{feedback_id}/resolve", dependencies=[RequireToken])
+def resolve_feedback(feedback_id: str, store: FeedbackDep) -> FeedbackRecord:
     try:
         return store.resolve(feedback_id)
     except LookupError as exc:

@@ -5,19 +5,27 @@ object rather than one per request."""
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import get_type_hints
 
 import pandas as pd
 import pytest
 from fastapi import FastAPI
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from tail_lab.api import deps, ingest_routes, marks_routes, putlab_routes
+from tail_lab.api import deps, marks_routes, putlab_routes, vol_surface_routes
 from tail_lab.api import main as api_main
 from tail_lab.api.deps import AsOfDep, AssetQuery, SettingsDep
 from tail_lab.api.main import app
+from tail_lab.config import Settings
+from tail_lab.feedback.store import FeedbackStore
+from tail_lab.lake.blob_store import BlobStore
 from tail_lab.lake.store import DeltaLakeStore, LakeStore
+from tail_lab.memory.store import HypothesisMemory
+from tests.test_api_auth import ROUTE_MODULES
 
 # ---- AsOfDep: the ADR 0009 clock -------------------------------------------
 
@@ -163,9 +171,43 @@ def test_settings_are_read_fresh_on_every_request(monkeypatch: pytest.MonkeyPatc
 def test_every_cached_store_provider_is_the_deps_one() -> None:
     # Overrides key on the function object: one object means one store per
     # process, and a test overriding any of these names overrides them all.
+    # ``main`` imports it for the lifespan warm; ``putlab_routes`` until batch 4.
     assert putlab_routes.get_lake_store is deps.get_lake_store
     assert api_main.get_lake_store is deps.get_lake_store
-    assert ingest_routes.get_lake_store is deps.get_lake_store
+
+
+#: The one provider for each shared store. A route that builds its own (as
+#: ``deribit_routes`` and ``putlab_memory_routes`` did, one store per request)
+#: depends on a different function returning the same type, and fails below.
+_PROVIDERS: dict[type, object] = {
+    LakeStore: deps.get_lake_store,
+    HypothesisMemory: deps.get_memory_store,
+    FeedbackStore: deps.get_feedback_store,
+    BlobStore: deps.get_quarantine_blobs,
+    Settings: deps.get_settings,
+    dt.datetime: deps.get_now,
+}
+
+
+def _calls(dependant: Dependant) -> Iterator[Callable[..., object]]:
+    for sub in dependant.dependencies:
+        if sub.call is not None:
+            yield sub.call
+        yield from _calls(sub)
+
+
+def test_every_route_takes_its_stores_from_deps() -> None:
+    routes = [r for m in ROUTE_MODULES for r in m.router.routes if isinstance(r, APIRoute)]
+    routes += [r for r in app.routes if isinstance(r, APIRoute)]
+    seen: set[object] = set()
+    for route in routes:
+        for call in _calls(route.dependant):
+            returns = get_type_hints(call).get("return")
+            if returns in _PROVIDERS:
+                assert call is _PROVIDERS[returns], (route.path, call)
+                seen.add(call)
+    # Every provider is in use, so a vacuous walk (nothing found) is red too.
+    assert seen == set(_PROVIDERS.values())
 
 
 @pytest.mark.parametrize(
@@ -175,8 +217,11 @@ def test_every_cached_store_provider_is_the_deps_one() -> None:
         ("/api/putlab/regimes", {"as_of": "2026-01-02"}),
         ("/api/ingest/option-chain/status", {}),
         ("/api/vix/stretch", {"as_of": "2026-01-02"}),
+        ("/api/putlab/coverage/spy", {"as_of": "2026-01-02"}),
+        ("/api/putlab/vol-surface", {"symbol": "spy", "as_of": "2026-01-02"}),
+        ("/api/ingest/deribit-options/status", {}),
     ],
-    ids=["marks", "putlab", "ingest", "main"],
+    ids=["marks", "putlab", "ingest", "main", "coverage", "vol_surface", "deribit"],
 )
 def test_one_override_reaches_every_router(
     tmp_path: Path, path: str, params: dict[str, str]
@@ -189,11 +234,13 @@ def test_one_override_reaches_every_router(
         return empty
 
     marks_routes._PINNED.clear()
+    vol_surface_routes._SURFACE_MEMO.clear()
     app.dependency_overrides[putlab_routes.get_lake_store] = counting
     try:
         resp = TestClient(app, raise_server_exceptions=False).get(path, params=params)
     finally:
         app.dependency_overrides.pop(putlab_routes.get_lake_store, None)
         marks_routes._PINNED.clear()
+        vol_surface_routes._SURFACE_MEMO.clear()
     assert served == [empty]  # the route asked for its store through the override
     assert resp.status_code < 500

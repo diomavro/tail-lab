@@ -12,7 +12,8 @@ import pytest
 from deltalake.exceptions import SchemaMismatchError
 from fastapi.testclient import TestClient
 
-from tail_lab.api.ingest_routes import get_lake_store
+from tail_lab.api import deps
+from tail_lab.api.deps import get_lake_store
 from tail_lab.api.main import app
 from tail_lab.config import Settings
 from tail_lab.contracts.option_chain import (
@@ -43,12 +44,16 @@ def client(store: DeltaLakeStore) -> Iterator[TestClient]:
 
 
 def _set_token(monkeypatch: pytest.MonkeyPatch, token: str | None) -> None:
-    """The gate reads ``get_settings()`` directly (not a FastAPI
-    ``Depends``), so patch the name as imported into ``ingest_routes``."""
-    monkeypatch.setattr(
-        "tail_lab.api.auth.get_settings",
-        lambda: Settings(feedback_token=token),
+    """The gate reads its settings through ``SettingsDep``, so override that
+    one key; ``setitem`` restores the overrides when the test ends."""
+    monkeypatch.setitem(
+        app.dependency_overrides, deps.get_settings, lambda: Settings(feedback_token=token)
     )
+
+
+def _at(monkeypatch: pytest.MonkeyPatch, now: dt.datetime) -> None:
+    """Move the API's one clock (``deps.get_now``) for the rest of the test."""
+    monkeypatch.setitem(app.dependency_overrides, deps.get_now, lambda: now)
 
 
 def _row(**overrides: Any) -> dict[str, Any]:
@@ -98,6 +103,24 @@ def test_unconfigured_deploy_does_not_advertise_the_route(
     _set_token(monkeypatch, None)
     resp = client.post("/api/ingest/option-chain", json=_body())
     assert resp.status_code == 404
+
+
+def test_the_gate_runs_before_the_body_is_validated(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Auth is a dependency (``RequireToken``), and FastAPI solves dependencies
+    before it validates the body. So an unconfigured deploy answers a
+    malformed body 404, as it answers anything else -- a 422 would describe
+    the route's fields, which is advertising that it exists -- and only a
+    caller holding the token learns what was wrong with its body."""
+    malformed = {"rows": "not a list"}
+    _set_token(monkeypatch, None)
+    assert client.post("/api/ingest/option-chain", json=malformed).status_code == 404
+    _set_token(monkeypatch, TOKEN)
+    assert client.post("/api/ingest/option-chain", json=malformed).status_code == 401
+    bearer = {"Authorization": f"Bearer {TOKEN}"}
+    resp = client.post("/api/ingest/option-chain", json=malformed, headers=bearer)
+    assert resp.status_code == 422
 
 
 def test_a_missing_bearer_is_rejected(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -234,11 +257,15 @@ def test_status_reports_the_last_session_collected(
         headers={"Authorization": f"Bearer {TOKEN}"},
     )
 
+    # Staleness counts UTC days on the one clock. The old ``dt.date.today()``
+    # read the real wall clock, not this one, so it is red; so is a local
+    # conversion of this instant on a host east of Greenwich (1 October).
+    _at(monkeypatch, dt.datetime(2026, 9, 30, 23, 30, tzinfo=dt.UTC))
     payload = client.get("/api/ingest/option-chain/status").json()
     assert payload["last_quote_date"] == "2026-08-26"
     assert payload["rows"] == 2
     assert payload["symbols"] == 2
-    assert payload["stale_days"] == (dt.date.today() - dt.date(2026, 8, 26)).days
+    assert payload["stale_days"] == 35
 
 
 def test_status_names_the_symbols_a_partial_sweep_lost(
@@ -502,9 +529,7 @@ def test_a_mid_session_post_is_too_early_not_a_refusal(
     _set_token(monkeypatch, TOKEN)
     _post(client, _body(ingest_date=None))  # 2026-08-26 captured
 
-    monkeypatch.setattr(
-        "tail_lab.api.ingest_routes._utcnow", lambda: dt.datetime(2026, 8, 27, 15, 0, tzinfo=dt.UTC)
-    )
+    _at(monkeypatch, dt.datetime(2026, 8, 27, 15, 0, tzinfo=dt.UTC))
     resp = _post(
         client,
         _body(_row(quote_date="2026-08-27"), ingest_date=None, market_session="2026-08-26"),
@@ -830,9 +855,7 @@ def test_the_call_route_answers_too_early_mid_session(
 ) -> None:
     _set_token(monkeypatch, TOKEN)
     _post_calls(client, _body(_call_row(), ingest_date=None))
-    monkeypatch.setattr(
-        "tail_lab.api.ingest_routes._utcnow", lambda: dt.datetime(2026, 8, 27, 15, 0, tzinfo=dt.UTC)
-    )
+    _at(monkeypatch, dt.datetime(2026, 8, 27, 15, 0, tzinfo=dt.UTC))
     resp = _post_calls(
         client,
         _body(_call_row(quote_date="2026-08-27"), ingest_date=None, market_session="2026-08-26"),
