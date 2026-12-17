@@ -1283,6 +1283,101 @@ def test_roll_schedule_is_stable_for_the_same_screen(client: TestClient) -> None
     assert bigger["schedule_id"] != first["schedule_id"]
 
 
+def test_both_schedule_routes_mark_and_log_from_the_research_call(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each route is deps, one ``research/backtest/roll_schedule_reads`` call
+    and its log (ADR 0037 Decision 5): the marked route quotes SPY against a
+    chain collected today, and both write the ``putlab.roll_schedule`` line,
+    the marked route its own line after it, field by field."""
+    from tail_lab.config import Settings
+    from tail_lab.contracts.option_chain import DATASET
+    from tests.test_research_dividends import seed_tiingo_eod
+
+    store = app.dependency_overrides[get_lake_store]()
+    today = dt.datetime.now(dt.UTC).date()
+    seed_tiingo_eod(store, ["spy"], today)
+    spot = float(store.read_bronze_as_of(dataset_id("spy"), today)["close"].iloc[-1])
+    store.write_bronze(
+        DATASET,
+        today,
+        pd.DataFrame(
+            [
+                {
+                    "underlying": "SPY",
+                    "quote_date": pd.Timestamp(today),
+                    "expiration": pd.Timestamp(today + dt.timedelta(weeks=weeks)),
+                    "strike": round(spot * pct / 100, 2),
+                    "bid": 0.01 * pct * weeks,
+                    "ask": 0.0105 * pct * weeks,
+                    "volume": 5,
+                    "open_interest": 500,
+                    "spot": spot,
+                    "iv": 0.25,
+                    "delta": -0.1,
+                    "theo": None,
+                }
+                for weeks in range(1, 10)
+                for pct in range(70, 101)
+            ]
+        ),
+    )
+    monkeypatch.setattr(putlab_routes, "get_settings", lambda: Settings(code_sha="abc1234"))
+    params = {"moneyness_pct": 5, "tenor_weeks": 4, "years": 1, "notional": 1000, "top_k": 3}
+    with caplog.at_level("INFO", logger="tail_lab.api.putlab"):
+        plain = client.get("/api/putlab/roll-schedule", params=params).json()
+        marked = client.get("/api/putlab/roll-schedule/marked", params=params).json()
+
+    assert [leg["asset"] for leg in marked["legs"]] == ["spy"]
+    assert marked["legs"][0]["quote_status"] == "quoted"
+    assert marked["quoted_legs"] == 1 and marked["quote_session"] == today.isoformat()
+    tiingo = store.bronze_snapshot_id("tiingo_eod", today)
+    schedule_line = (
+        f"event=putlab.roll_schedule ranking_dividend_snapshot={tiingo} "
+        f"premium_dividend_snapshot={tiingo} as_of={today} moneyness_pct=5 tenor_weeks=4 "
+        f"years=1 notional=1000 code_sha=abc1234 schedule_id={plain['schedule_id']} n_legs=1 "
+        f"snapshots={store.bronze_snapshot_id(dataset_id('spy'), today)};{tiingo}"
+    )
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if "event=putlab.roll_schedule" in r.getMessage()
+        or "event=api.putlab.roll_schedule_marked" in r.getMessage()
+    ]
+    assert lines == [
+        schedule_line,
+        schedule_line,
+        f"event=api.putlab.roll_schedule_marked as_of={today} "
+        f"schedule_id={plain['schedule_id']} legs=1 quoted=1 quote_session={today} "
+        f"chain_snapshot={store.bronze_snapshot_id(DATASET, today)}",
+    ]
+
+
+_SCHEDULE_CALLS = ("compute_roll_schedule", "compute_marked_schedule")
+
+
+@pytest.mark.parametrize(
+    ("path", "research"),
+    [
+        ("/api/putlab/roll-schedule", "compute_roll_schedule"),
+        ("/api/putlab/roll-schedule/marked", "compute_marked_schedule"),
+    ],
+)
+def test_each_schedule_route_serves_its_one_research_call(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str, research: str
+) -> None:
+    """At runtime, each route quotes its legs through ``compute_roll_schedule``
+    once, and only the marked route marks them. A route that quoted its legs
+    inline would serve the same body, so only the call shows it."""
+    calls = {name: _counted(monkeypatch, name) for name in _SCHEDULE_CALLS}
+    params = {"moneyness_pct": 5, "tenor_weeks": 4, "years": 1, "top_k": 3}
+    assert client.get(path, params=params).status_code == 200
+    assert {name: len(c) for name, c in calls.items()} == {
+        "compute_roll_schedule": 1,
+        "compute_marked_schedule": int(research == "compute_marked_schedule"),
+    }
+
+
 def _seed_chain(store: DeltaLakeStore, ingest_date: dt.date) -> None:
     from tail_lab.contracts.option_chain import DATASET
     from tail_lab.research.surface.paretan import ParetanTail
