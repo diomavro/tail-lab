@@ -19,12 +19,19 @@ archive (v1 scope, ``docs/adr/0036``). Per expiry:
 
 A slice that cannot be fitted -- including an expiry under ``MIN_TENOR_DAYS`` --
 is returned with a named ``refusal``, never a 0 and never silently dropped.
+
+:func:`read_vol_surface` cites what it read from those reads' own
+resolutions, never a second lookup: each chain dataset's id from its partition
+read (``read_bronze_snapshot_as_of``), the ``tiingo_eod`` id from the
+``dividend_lookup`` q came from (``dividends._read`` resolves that id and its
+frame separately, see ``AGENT_TODO.md``).
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import math
+from dataclasses import dataclass
 from typing import Literal, cast
 
 import numpy as np
@@ -325,21 +332,63 @@ def surface_from_frames(
     )
 
 
-def _symbol_rows(store: LakeStore, dataset: str, symbol: str, as_of: dt.date) -> pd.DataFrame:
+@dataclass(frozen=True)
+class VolSurfaceRun:
+    """The surface and the snapshots it was read from: the put and call
+    chain partitions (``None`` where no partition was known as of the date)
+    and the ``tiingo_eod`` snapshot q was looked up in (``None`` without
+    one)."""
+
+    surface: VolSurface
+    put_snapshot_id: str | None
+    call_snapshot_id: str | None
+    dividend_snapshot_id: str | None
+
+    @property
+    def snapshot_ids(self) -> tuple[str, ...]:
+        """Every snapshot read, in read order: dividends, puts, calls."""
+        ids = (self.dividend_snapshot_id, self.put_snapshot_id, self.call_snapshot_id)
+        return tuple(i for i in ids if i is not None)
+
+    def log_fields(self) -> dict[str, object]:
+        """The ``api.putlab.vol_surface`` line's fields before its duration,
+        ending with every snapshot read (``;``-joined; ``docs/STANDARDS.md``
+        §f), absent when none was."""
+        surface = self.surface
+        return {
+            "symbol": surface.symbol,
+            "as_of": surface.as_of,
+            "session": surface.session,
+            "two_wing": surface.two_wing,
+            "slices": len(surface.slices),
+            "fitted": sum(s.fit is not None for s in surface.slices),
+            "calendar_violations": len(surface.calendar_violations),
+            "q_source": surface.q_source,
+            "refusal": surface.refusal,
+            "snapshots": ";".join(self.snapshot_ids) or None,
+        }
+
+
+def _symbol_rows(
+    store: LakeStore, dataset: str, symbol: str, as_of: dt.date
+) -> tuple[pd.DataFrame, str | None]:
     try:
-        frame = store.read_bronze_as_of(dataset, as_of)
+        read = store.read_bronze_snapshot_as_of(dataset, as_of)
     except LookupError:
-        return pd.DataFrame()
-    return frame[frame["underlying"].str.lower() == symbol]
+        return pd.DataFrame(), None
+    frame = read.frame
+    return frame[frame["underlying"].str.lower() == symbol], read.snapshot_id
 
 
-def read_vol_surface(store: LakeStore, symbol: str, as_of: dt.date) -> VolSurface:
-    """The surface for ``symbol`` from the chain session known on ``as_of``."""
+def read_vol_surface(store: LakeStore, symbol: str, as_of: dt.date) -> VolSurfaceRun:
+    """The surface for ``symbol`` from the chain session known on ``as_of``,
+    and the snapshots it was read from."""
     symbol = symbol.lower()
-    dividend = dividend_lookup(store, symbol, as_of).lookup(as_of)
-    puts = _symbol_rows(store, PUT_DATASET, symbol, as_of)
-    calls = _symbol_rows(store, CALL_DATASET, symbol, as_of)
-    return surface_from_frames(
+    dividends = dividend_lookup(store, symbol, as_of)
+    dividend = dividends.lookup(as_of)
+    puts, put_id = _symbol_rows(store, PUT_DATASET, symbol, as_of)
+    calls, call_id = _symbol_rows(store, CALL_DATASET, symbol, as_of)
+    surface = surface_from_frames(
         puts,
         calls,
         symbol=symbol,
@@ -348,3 +397,4 @@ def read_vol_surface(store: LakeStore, symbol: str, as_of: dt.date) -> VolSurfac
         q=dividend.q,
         q_source=dividend.source,
     )
+    return VolSurfaceRun(surface, put_id, call_id, dividends.snapshot_id)

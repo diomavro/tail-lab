@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -18,10 +19,13 @@ import pandas as pd
 import pytest
 
 from tail_lab.contracts.option_chain import CALL_DATASET, DATASET
+from tail_lab.contracts.tiingo_eod import DATASET as TIINGO
 from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.research import dividends
 from tail_lab.research.backtest.marks import MIN_OPEN_INTEREST
 from tail_lab.research.option_pricer import DAYS_PER_YEAR, BlackScholesPricer
 from tail_lab.research.vol_surface import read, svi
+from tail_lab.transforms.dividend_yield import build_dividend_yields
 
 SESSION = dt.date(2026, 11, 4)
 EXPIRY = dt.date(2027, 1, 15)
@@ -140,17 +144,24 @@ def test_the_read_is_point_in_time(tmp_path: Path) -> None:
     store.write_bronze(DATASET, SESSION, _rows(PUT_STRIKES, _put))
     store.write_bronze(CALL_DATASET, SESSION, _rows(CALL_STRIKES, _call))
     store.write_bronze(DATASET, later, _rows(PUT_STRIKES, _put, session=later))
-    early = read.read_vol_surface(store, "SPY", SESSION)
+    early = read.read_vol_surface(store, "SPY", SESSION).surface
     assert early.session == SESSION and early.two_wing
     late = read.read_vol_surface(store, "spy", later)
-    assert late.session == later
+    assert late.surface.session == later
     # The call partition for `later` was never written: one wing, not a mix.
-    assert not late.two_wing
+    assert not late.surface.two_wing
+    # ...and the run cites the call partition it did read, SESSION's.
+    assert (late.put_snapshot_id, late.call_snapshot_id) == (
+        store.bronze_snapshot_id(DATASET, later),
+        store.bronze_snapshot_id(CALL_DATASET, SESSION),
+    )
 
 
 def test_an_empty_lake_is_a_refusal_not_an_error(tmp_path: Path) -> None:
-    surface = read.read_vol_surface(DeltaLakeStore(tmp_path), "spy", SESSION)
-    assert surface.refusal is not None and surface.slices == []
+    run = read.read_vol_surface(DeltaLakeStore(tmp_path), "spy", SESSION)
+    assert run.surface.refusal is not None and run.surface.slices == []
+    assert run.snapshot_ids == ()
+    assert run.log_fields()["snapshots"] is None
 
 
 def test_unmarkable_quotes_never_enter_the_smile() -> None:
@@ -252,3 +263,162 @@ def test_a_calendar_arbitrage_between_expiries_reaches_the_response() -> None:
     assert len(surface.calendar_violations) == 1
     t_short, t_long = surface.calendar_violations[0]
     assert t_short == pytest.approx(T) and t_long == pytest.approx(t_far)
+
+
+# --- what read_vol_surface reads and cites (ADR 0037 batch 6.4) -----------------
+
+#: The next session: a partition landing here is the nearest possible future.
+NEXT = SESSION + dt.timedelta(days=1)
+
+
+def _tiingo(day: dt.date, annual: float) -> pd.DataFrame:
+    """SPY pays ``annual`` quarterly at a flat 100, and goes ex a special on
+    ``day`` itself, so its q on ``day`` differs from the day before."""
+    n = 1300
+    frame = pd.DataFrame(
+        {
+            "symbol": "spy",
+            "trade_date": pd.bdate_range(end=day, periods=n),
+            "close": 100.0,
+            "adj_close": 100.0,
+            "div_cash": 0.0,
+            "split_factor": 1.0,
+        }
+    )
+    frame.loc[np.arange(30, n, 63), "div_cash"] = 100.0 * annual / 4
+    frame.loc[n - 1, "div_cash"] = 100.0 * annual
+    return frame
+
+
+def _priced(scale: float, price: Callable[[float], float]) -> Callable[[float], float]:
+    return lambda strike: scale * price(strike)
+
+
+def _seed(store: DeltaLakeStore, day: dt.date, datasets: tuple[str, ...], scale: float) -> None:
+    if "puts" in datasets:
+        store.write_bronze(DATASET, day, _rows(PUT_STRIKES, _priced(scale, _put), session=day))
+    if "calls" in datasets:
+        store.write_bronze(
+            CALL_DATASET, day, _rows(CALL_STRIKES, _priced(scale, _call), session=day)
+        )
+    if "tiingo" in datasets:
+        store.write_bronze(TIINGO, day, _tiingo(day, 0.02 * scale))
+
+
+ALL = ("puts", "calls", "tiingo")
+
+
+@pytest.fixture
+def _fresh_dividends() -> None:
+    dividends._memo.clear()
+
+
+@pytest.mark.usefixtures("_fresh_dividends")
+@pytest.mark.parametrize("dataset", ALL)
+def test_a_partition_ingested_after_as_of_never_reaches_the_surface(
+    tmp_path: Path, dataset: str
+) -> None:
+    """A next-session partition of each dataset, on its own: it changes the
+    surface as of that session, and must not reach the one as of SESSION."""
+    store = DeltaLakeStore(tmp_path)
+    _seed(store, SESSION, ALL, 1.0)
+    before = read.read_vol_surface(store, "spy", SESSION)
+    _seed(store, NEXT, (dataset,), 1.3)
+    again = read.read_vol_surface(store, "spy", SESSION)
+    assert again == before
+    assert read.read_vol_surface(store, "spy", NEXT).surface != before.surface
+
+
+@pytest.mark.usefixtures("_fresh_dividends")
+def test_the_yield_is_read_on_as_of_itself(tmp_path: Path) -> None:
+    store = DeltaLakeStore(tmp_path)
+    _seed(store, SESSION, ALL, 1.0)
+    yields = build_dividend_yields(_tiingo(SESSION, 0.02))["spy"]
+    assert yields.at(SESSION).q != yields.at(SESSION - dt.timedelta(days=1)).q
+    surface = read.read_vol_surface(store, "spy", SESSION).surface
+    assert (surface.q, surface.q_source) == (yields.at(SESSION).q, yields.at(SESSION).source)
+
+
+@pytest.mark.usefixtures("_fresh_dividends")
+def test_the_run_cites_each_partition_it_read(tmp_path: Path) -> None:
+    store = DeltaLakeStore(tmp_path)
+    _seed(store, SESSION, ALL, 1.0)
+    _seed(store, NEXT, ALL, 1.3)
+    run = read.read_vol_surface(store, "spy", SESSION)
+    want = tuple(store.bronze_snapshot_id(d, SESSION) for d in (TIINGO, DATASET, CALL_DATASET))
+    assert run.snapshot_ids == want
+    assert (run.dividend_snapshot_id, run.put_snapshot_id, run.call_snapshot_id) == want
+    # Without a Tiingo snapshot q is unknown (0) and nothing is cited for it.
+    bare = DeltaLakeStore(tmp_path / "bare")
+    _seed(bare, SESSION, ("puts", "calls"), 1.0)
+    dividends._memo.clear()
+    run = read.read_vol_surface(bare, "spy", SESSION)
+    assert (run.dividend_snapshot_id, run.surface.q_source) == (None, "unknown")
+    assert len(run.snapshot_ids) == 2
+
+
+@pytest.mark.usefixtures("_fresh_dividends")
+def test_an_ingest_during_a_read_does_not_change_what_is_cited(tmp_path: Path) -> None:
+    """Each read sees a newer partition land while it runs (resolve TTL zero,
+    as when the store's 45 s window expires): Tiingo during its frame read,
+    each chain dataset during its partition read. The run must cite what it
+    read and equal a lake the ingest never reached."""
+    later = SESSION + dt.timedelta(days=2)
+    landed: list[str] = []
+
+    class Racing(DeltaLakeStore):
+        _RESOLVE_TTL_S = 0.0
+
+        def _read_bronze_partition(self, table_uri: str, snapshot_date: dt.date) -> pd.DataFrame:
+            frame = super()._read_bronze_partition(table_uri, snapshot_date)
+            for dataset, name in ((CALL_DATASET, "calls"), (DATASET, "puts")):
+                if table_uri.rstrip("/").endswith(dataset) and name not in landed:
+                    landed.append(name)
+                    _seed(self, later, (name,), 1.3)
+                    break
+            return frame
+
+        def read_bronze_columns_as_of(
+            self, dataset: str, as_of: dt.date, columns: list[str]
+        ) -> pd.DataFrame:
+            frame = super().read_bronze_columns_as_of(dataset, as_of, columns)
+            if dataset == TIINGO and "tiingo" not in landed:
+                landed.append("tiingo")
+                _seed(self, later, ("tiingo",), 1.3)
+            return frame
+
+    truth = DeltaLakeStore(tmp_path / "truth")
+    _seed(truth, SESSION, ALL, 1.0)
+    racing = Racing(tmp_path / "racing")
+    _seed(racing, SESSION, ALL, 1.0)
+
+    got = read.read_vol_surface(racing, "spy", later)
+
+    assert landed == ["tiingo", "puts", "calls"]
+    dividends._memo.clear()
+    want = read.read_vol_surface(truth, "spy", later)
+    assert got.surface == want.surface
+    assert got.snapshot_ids == want.snapshot_ids
+    assert all(f"@{SESSION.isoformat()}#" in s for s in got.snapshot_ids), got.snapshot_ids
+    for dataset in (TIINGO, DATASET, CALL_DATASET):
+        assert f"@{later.isoformat()}#" in racing.bronze_snapshot_id(dataset, later), dataset
+
+
+@pytest.mark.usefixtures("_fresh_dividends")
+def test_the_log_fields_are_the_routes_line(tmp_path: Path) -> None:
+    store = DeltaLakeStore(tmp_path)
+    _seed(store, SESSION, ALL, 1.0)
+    run = read.read_vol_surface(store, "SPY", SESSION)
+    assert list(run.log_fields().items()) == [
+        ("symbol", "spy"),
+        ("as_of", SESSION),
+        ("session", SESSION),
+        ("two_wing", True),
+        ("slices", 1),
+        ("fitted", 1),
+        ("calendar_violations", 0),
+        ("q_source", "measured"),
+        ("refusal", None),
+        ("snapshots", ";".join(run.snapshot_ids)),
+    ]
+    assert len(run.snapshot_ids) == 3

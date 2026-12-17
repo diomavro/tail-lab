@@ -18,7 +18,7 @@ from tail_lab.api.deps import AsOfDep, AssetQuery, LakeStoreDep
 from tail_lab.api.memo import RefreshingMemo
 from tail_lab.lake.store import LakeStore
 from tail_lab.observability import log_event
-from tail_lab.research.vol_surface.read import VolSurface, read_vol_surface
+from tail_lab.research.vol_surface.read import VolSurface, VolSurfaceRun, read_vol_surface
 
 router = APIRouter()
 logger = logging.getLogger("tail_lab.api.vol_surface")
@@ -28,7 +28,7 @@ logger = logging.getLogger("tail_lab.api.vol_surface")
 #: and refresh. SPY costs ~5 s to fit (22 expiries), which is why it is
 #: memoised -- single-flight, so concurrent cold visitors share one fit.
 #: ``symbol`` is caller-chosen, so the memo is capped.
-_SURFACE_MEMO: RefreshingMemo[tuple[str, str], VolSurface] = RefreshingMemo(
+_SURFACE_MEMO: RefreshingMemo[tuple[str, str], VolSurfaceRun] = RefreshingMemo(
     name="vol_surface", fresh_s=600.0, serve_stale_s=24 * 3600.0, max_entries=64
 )
 
@@ -40,24 +40,16 @@ def putlab_vol_surface(symbol: AssetQuery, resolved: AsOfDep, store: LakeStoreDe
     the SVI fit or the one-wing quadratic, and its no-arbitrage checks."""
     return _SURFACE_MEMO.get(
         (symbol, resolved.isoformat()), lambda: _compute(store, symbol, resolved)
-    )
+    ).surface
 
 
-def _compute(store: LakeStore, symbol: str, resolved: dt.date) -> VolSurface:
+def _compute(store: LakeStore, symbol: str, resolved: dt.date) -> VolSurfaceRun:
     started = time.monotonic()
-    surface = read_vol_surface(store, symbol, resolved)
+    run = read_vol_surface(store, symbol, resolved)
     log_event(
         logger,
         "api.putlab.vol_surface",
-        symbol=symbol,
-        as_of=resolved,
-        session=surface.session,
-        two_wing=surface.two_wing,
-        slices=len(surface.slices),
-        fitted=sum(s.fit is not None for s in surface.slices),
-        calendar_violations=len(surface.calendar_violations),
-        q_source=surface.q_source,
-        refusal=surface.refusal,
+        **run.log_fields(),
         duration_s=round(time.monotonic() - started, 2),
     )
-    return surface
+    return run
