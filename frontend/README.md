@@ -8,6 +8,7 @@ and `docs/adr/0017` the reasoning behind the current shape.
 npm run dev        # Vite dev server (proxies /api to :8000 — see vite.config.ts)
 npm run typecheck  # tsc -b --noEmit
 npm run lint       # oxlint
+npm test           # Vitest, node only: pure modules + src/architecture.test.ts (a CI gate)
 npm run build      # tsc -b && vite build   (a CI gate)
 npm run e2e        # Playwright
 ```
