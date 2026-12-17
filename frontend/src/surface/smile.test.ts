@@ -99,4 +99,11 @@ describe('the table figures', () => {
     expect(num(0.0329, 4)).toBe('0.0329')
     expect(rrPts(0.0412)).toBe('4.1 pts')
   })
+
+  test('a negative skew, butterfly margin or risk reversal prints a true minus (U+2212), never a hyphen (B4)', () => {
+    expect(num(-0.52)).toBe('\u22120.52')
+    expect(num(-0.0329, 4)).toBe('\u22120.0329')
+    expect(rrPts(-0.0412)).toBe('\u22124.1 pts')
+    for (const s of [num(-0.52), num(-0.0329, 4), rrPts(-0.0412)]) expect(s).not.toContain('-')
+  })
 })

@@ -38,9 +38,9 @@ test('every expiry is listed, refusals and failed checks in words', async ({ pag
   const table = s.getByRole('table', { name: 'Every expiry' })
   await expect(table.getByRole('row')).toHaveCount(5)
   await expect(table).toContainText('REFUSED: tenor_below_3_days')
-  await expect(table).toContainText('butterfly FAILS (min g -0.0329)')
+  await expect(table).toContainText('butterfly FAILS (min g −0.0329)')
   await expect(table).toContainText('18.3%')
-  await expect(table).toContainText('-4.1 pts')
+  await expect(table).toContainText('−4.1 pts')
   await expect(table).toContainText('(carry, q unknown)')
 })
 
