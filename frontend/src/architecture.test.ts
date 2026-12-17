@@ -181,8 +181,8 @@ describe('the real tree', () => {
     expect(importsOf('regime/RegimeView.tsx', files['regime/RegimeView.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('marks/MarksChart.tsx', files['marks/MarksChart.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('surface/SurfaceView.tsx', files['surface/SurfaceView.tsx']!).length).toBeGreaterThan(8)
-    expect(importsOf('pitch/PitchView.tsx', files['pitch/PitchView.tsx']!).length).toBeGreaterThan(3)
-    expect(importsOf('glossary/GlossaryView.tsx', files['glossary/GlossaryView.tsx']!).length).toBeGreaterThan(0)
+    expect(importsOf('pitch/PitchView.tsx', files['pitch/PitchView.tsx']!).length).toBeGreaterThan(4)
+    expect(importsOf('glossary/GlossaryView.tsx', files['glossary/GlossaryView.tsx']!).length).toBeGreaterThan(1)
     expect(importsOf('shell/PutLab.tsx', files['shell/PutLab.tsx']!).length).toBeGreaterThan(8)
   })
 
