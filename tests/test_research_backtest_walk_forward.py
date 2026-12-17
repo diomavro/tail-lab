@@ -1217,6 +1217,26 @@ def test_missing_benchmark_or_vix_or_bad_parameters_raise(tmp_path: Path) -> Non
             collect_periods(store, **args)  # type: ignore[arg-type]
 
 
+def test_a_benchmark_missing_its_close_column_is_a_bug_not_data_not_known(
+    tmp_path: Path,
+) -> None:
+    """A missing column is schema drift, a 500 once batch 7 drops the route
+    translators (``docs/adr/0037`` Decision 2). Relabelled as "no SPY
+    benchmark known" it would read as a 404 and hide the bug."""
+    dates, closes = _closes()
+    names = _names(closes)
+    store = _store(tmp_path, {s: closes[s] for s in names}, dates)
+    spy = closes["spy"]
+    store.write_bronze(
+        dataset_id("spy"),
+        INGEST,
+        pd.DataFrame({"symbol": "SPY", "trade_date": dates, "open": spy, "adj_close": spy}),
+    )
+    with pytest.raises(KeyError, match="close") as raised:
+        _collect(store, names)
+    assert not isinstance(raised.value, DataNotKnown)
+
+
 def test_dividends_enter_the_price_at_the_entry_date(tmp_path: Path) -> None:
     """With a Tiingo snapshot the model prices at the name's measured yield
     (read point-in-time through ``dividend_lookup``): every payoff differs from

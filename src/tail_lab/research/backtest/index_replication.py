@@ -527,7 +527,7 @@ def compute_index_replication(
 
     try:
         strategy_bronze = store.read_bronze_as_of(CBOE_STRATEGY_DATASET, as_of)
-    except LookupError as exc:
+    except DataNotKnown as exc:
         raise DataNotKnown(f"no Cboe strategy indices known as of {as_of.isoformat()}") from exc
 
     levels = strategy_bronze[strategy_bronze["index_symbol"] == UNDERLYING_SYMBOL]

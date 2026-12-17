@@ -1252,7 +1252,7 @@ def load_ohlcv_prices(store: LakeStore, asset: str, as_of: dt.date) -> pd.Series
     known on or before ``as_of``; ``LookupError`` if there is none, or it is empty."""
     try:
         bronze = store.read_bronze_as_of(dataset_id(asset), as_of)
-    except LookupError as exc:
+    except DataNotKnown as exc:
         raise DataNotKnown(f"no OHLCV for {asset} known as of {as_of.isoformat()}") from exc
     if bronze.empty:
         raise DataNotKnown(f"no OHLCV for {asset} known as of {as_of.isoformat()}")

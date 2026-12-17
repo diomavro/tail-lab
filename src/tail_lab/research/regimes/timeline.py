@@ -80,7 +80,7 @@ def load_vix_close(store: LakeStore, *, as_of: dt.date) -> pd.Series:
     """
     try:
         bronze = store.read_bronze_as_of(VIX_DATASET, as_of)
-    except LookupError as exc:
+    except DataNotKnown as exc:
         raise DataNotKnown(f"no VIX known as of {as_of.isoformat()}") from exc
     if bronze.empty:
         raise DataNotKnown(f"no VIX known as of {as_of.isoformat()}")

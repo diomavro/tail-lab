@@ -1269,7 +1269,7 @@ def _make_calendar(
     vol_changes = load_vix_close(store, as_of=as_of).pct_change().dropna()
     try:
         spy_prices, spy_rv = load_asof_series(store, BENCHMARK, as_of)
-    except LookupError as exc:
+    except DataNotKnown as exc:
         raise DataNotKnown(
             f"no {BENCHMARK.upper()} benchmark known as of {as_of.isoformat()}; "
             "the signal test cannot be run"
