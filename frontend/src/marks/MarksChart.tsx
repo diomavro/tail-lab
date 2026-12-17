@@ -1,10 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { RegimeTimelineView } from '../../../api/client'
-import { ApiError } from '../../../api/http'
-import { fetchMarks, type MarksCoverage, type MarksSource } from '../../../api/marks'
-import { REGIME_FILL, REGIME_ORDER } from '../../../shared/regimeColors'
-import { Th } from '../Th'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { RegimeTimelineView } from '../api/client'
+import type { MarksSource } from '../api/marks'
+import { Th } from '../components/putlab/Th'
+import { REGIME_FILL, REGIME_ORDER } from '../shared/regimeColors'
+import { useResource } from '../shared/useResource'
+import { buildGrid, fmtYears, STEPS, stepOf, years } from './grid'
 import { BAND_LABEL, type Measure } from './marksShared'
+import { marksCoverage, shownCoverage } from './resources'
+import { placeTip, placeTipTop, TIP_GAP, type Hover } from './tip'
 
 /* "Do we even hold a quote there?"
  *
@@ -20,17 +23,13 @@ import { BAND_LABEL, type Measure } from './marksShared'
  * at that depth, split by the regime each session was in, so "how much crisis
  * data do we have at 30% out" is one glance across.
  *
- * MarksChart is the fetch and the chart for ONE symbol; it has no name picker
+ * MarksChart is the read and the chart for ONE symbol; it has no name picker
  * and no controls of its own. The Marks tab (MarksView) wraps it with its
  * picker and the tenor / measure / depth controls; the Workspace's data-coverage
  * section mounts it, lazily, for the name on screen. One component, two homes.
  */
 
-const SESSIONS_PER_YEAR = 252
 const SOURCE_LABEL: Record<MarksSource, string> = { optionsdx: 'optionsDX archive', chain: 'Forward sweep' }
-/** Ink steps for the share of sessions covered: 0 is blank paper. */
-const STEPS = [0.25, 0.5, 0.75, 1] as const
-const stepOf = (share: number) => STEPS.findIndex((s) => share <= s + 1e-9)
 const stepFill = (i: number) => `color-mix(in srgb, var(--cyan) ${[22, 45, 70, 100][i]}%, var(--paper-2))`
 
 const ROW_H = 10
@@ -40,67 +39,6 @@ const BAR_W = 200
 const RIBBON_H = 8
 const TOP = RIBBON_H + 6
 
-type Load =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; data: MarksCoverage }
-
-interface Hover {
-  month: string
-  oom: number
-  /** The cell's edges and the visible window, in the wrapper's scroll
-   *  coordinates (pixels), read off the cell's own box on hover. */
-  cellLeft: number
-  cellRight: number
-  cellTop: number
-  cellBottom: number
-  viewLeft: number
-  viewRight: number
-  /** The grid's own bottom edge: a tip below it would grow the scroller. */
-  contentBottom: number
-}
-
-const TIP_GAP = 8
-
-/** Where the tip's left edge goes: right of the cell if it fits in the
- *  visible window, else left of it, and always clamped inside the window --
- *  a tip outside it is clipped by the scroller and cannot be scrolled to. */
-function placeTip(h: Hover, tipWidth: number): number {
-  const right = h.cellRight + TIP_GAP
-  const left = h.cellLeft - TIP_GAP - tipWidth
-  const preferred = right + tipWidth <= h.viewRight ? right : left
-  const lo = h.viewLeft + 4
-  const hi = h.viewRight - tipWidth - 4
-  return hi < lo ? lo : Math.min(Math.max(preferred, lo), hi)
-}
-
-/** Below the cell, unless that hangs past the grid -- then above it. */
-function placeTipTop(h: Hover, tipHeight: number): number {
-  const below = h.cellBottom + 4
-  return below + tipHeight <= h.contentBottom ? below : Math.max(0, h.cellTop - 4 - tipHeight)
-}
-
-function monthsBetween(first: string, last: string): string[] {
-  const out: string[] = []
-  let [y, m] = first.split('-').map(Number) as [number, number]
-  const [ly, lm] = last.split('-').map(Number) as [number, number]
-  while (y < ly || (y === ly && m <= lm)) {
-    out.push(`${y}-${String(m).padStart(2, '0')}`)
-    m += 1
-    if (m > 12) {
-      m = 1
-      y += 1
-    }
-  }
-  return out
-}
-
-const years = (sessions: number) => sessions / SESSIONS_PER_YEAR
-const fmtYears = (sessions: number) => {
-  const y = years(sessions)
-  return y >= 0.95 ? `${y.toFixed(1)} y` : `${sessions} d`
-}
-
 interface Props {
   symbol: string
   regimes: RegimeTimelineView | null
@@ -108,18 +46,14 @@ interface Props {
   measure: Measure
   focus: number
   onFocus: (oom: number) => void
-  /** Called with each successful read, so a host can learn the name list. */
-  onLoad?: (data: MarksCoverage) => void
 }
 
-export function MarksChart({ symbol, regimes, band, measure, focus, onFocus, onLoad }: Props) {
+export function MarksChart({ symbol, regimes, band, measure, focus, onFocus }: Props) {
   const [hover, setHover] = useState<Hover | null>(null)
-  const [load, setLoad] = useState<Load>({ status: 'loading' })
+  const read = useResource(marksCoverage, { symbol })
+  const load = shownCoverage(read, symbol)
   const tipRef = useRef<HTMLDivElement>(null)
   const [tipAt, setTipAt] = useState<{ left: number; top: number } | null>(null)
-  // The host's callback is read through a ref: an inline arrow must not re-run the fetch.
-  const onLoadRef = useRef(onLoad)
-  onLoadRef.current = onLoad
   // Measure the rendered tip, then place it: its size depends on its text.
   useLayoutEffect(() => {
     const tip = tipRef.current
@@ -127,29 +61,6 @@ export function MarksChart({ symbol, regimes, band, measure, focus, onFocus, onL
       hover && tip ? { left: placeTip(hover, tip.offsetWidth), top: placeTipTop(hover, tip.offsetHeight) } : null,
     )
   }, [hover])
-
-  useEffect(() => {
-    const ctl = new AbortController()
-    setLoad({ status: 'loading' })
-    fetchMarks(symbol, ctl.signal)
-      .then((data) => {
-        setLoad({ status: 'ready', data })
-        onLoadRef.current?.(data)
-      })
-      .catch((err: unknown) => {
-        if (ctl.signal.aborted) return
-        const message =
-          err instanceof ApiError && err.status === 404
-            ? `the lake holds no put quotes for ${symbol.toUpperCase()}`
-            : err instanceof ApiError && err.status === 422
-              ? `put quotes are not collected for ${symbol.toUpperCase()}`
-              : err instanceof Error
-                ? err.message
-                : 'request failed'
-        setLoad({ status: 'error', message })
-      })
-    return () => ctl.abort()
-  }, [symbol])
 
   const data = load.status === 'ready' ? load.data : null
   const grid = useMemo(() => (data ? buildGrid(data, band, measure) : null), [data, band, measure])
@@ -496,36 +407,4 @@ export function MarksChart({ symbol, regimes, band, measure, focus, onFocus, onL
       </section>
     </div>
   )
-}
-
-type GridCell =
-  | { kind: 'uncollected'; why: string; share: 0 }
-  | { kind: 'held'; sessions: number; held: number; share: number }
-
-function buildGrid(data: MarksCoverage, band: number, measure: Measure) {
-  const firsts = data.sources.map((s) => s.months[0]!).sort()
-  const lasts = data.sources.map((s) => s.months[s.months.length - 1]!).sort()
-  const months = monthsBetween(firsts[0]!, lasts[lasts.length - 1]!)
-  const deepest = Math.max(...data.sources.map((s) => s.stored_depth_pct))
-  const depths: number[] = []
-  for (let o = 0; o < deepest; o += data.oom_step) depths.push(o)
-
-  // month -> (source depth, sessions, oom -> held)
-  const byMonth = new Map<string, { depth: number; sessions: number; held: Map<number, number> }>()
-  for (const s of data.sources) {
-    s.months.forEach((m, i) => byMonth.set(m, { depth: s.stored_depth_pct, sessions: s.month_sessions[i]!, held: new Map() }))
-    for (const [mi, oom, b, usable, traded] of s.cells) {
-      if (b !== band) continue
-      byMonth.get(s.months[mi]!)!.held.set(oom, measure === 'usable' ? usable : traded)
-    }
-  }
-
-  const cell = (month: string, oom: number): GridCell => {
-    const m = byMonth.get(month)
-    if (!m) return { kind: 'uncollected', why: 'No quote source covers this month.', share: 0 }
-    if (oom >= m.depth) return { kind: 'uncollected', why: `This source never stored strikes past ${m.depth}% out.`, share: 0 }
-    const held = m.held.get(oom) ?? 0
-    return { kind: 'held', sessions: m.sessions, held, share: held / m.sessions }
-  }
-  return { months, depths, cell }
 }

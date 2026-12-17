@@ -1,12 +1,16 @@
 import { useState } from 'react'
-import type { RegimeTimelineView } from '../../../api/client'
-import type { MarksCoverage } from '../../../api/marks'
+import type { RegimeTimelineView } from '../api/client'
+import type { MarksCoverage } from '../api/marks'
+import { useResource } from '../shared/useResource'
 import { MarksChart } from './MarksChart'
 import { BAND_LABEL, type Measure } from './marksShared'
+import { marksCoverage } from './resources'
 
 /* The Marks tab: a name picker and the tenor / measure / depth controls around
- * the shared MarksChart (which fetches and draws one symbol's quote coverage).
- * The chart's reading guide lives in MarksChart.tsx. */
+ * the shared MarksChart (which reads and draws one symbol's quote coverage).
+ * The chart's reading guide lives in MarksChart.tsx. The tab reads the same
+ * key as its chart, to learn the names and bands to offer; the two readers
+ * share one request (shared/resource.ts). */
 
 /** Names a fresh page offers before the first answer lists them all. */
 const FALLBACK_SYMBOLS = ['nvda', 'qqq', 'spy', 'tsla']
@@ -22,14 +26,14 @@ export function MarksView({ asset, regimes }: Props) {
   const [band, setBand] = useState(1)
   const [measure, setMeasure] = useState<Measure>('usable')
   const [focus, setFocus] = useState(16)
-  // Kept across a failed read, so an error never strands the picker on the
-  // one name that failed.
-  const [known, setKnown] = useState<string[]>(FALLBACK_SYMBOLS)
-  const [bands, setBands] = useState<string[]>(FALLBACK_BANDS)
-  const onLoad = (data: MarksCoverage) => {
-    setKnown(data.symbols)
-    setBands(data.bands)
-  }
+  // The last answer read, kept across a failed read, so an error never
+  // strands the picker on the one name that failed. Updated during render
+  // (React's "information from previous renders" pattern), not in an effect.
+  const read = useResource(marksCoverage, { symbol })
+  const [lastRead, setLastRead] = useState<MarksCoverage | null>(null)
+  if (read.status === 'ready' && read.data !== lastRead) setLastRead(read.data)
+  const known = lastRead?.symbols ?? FALLBACK_SYMBOLS
+  const bands = lastRead?.bands ?? FALLBACK_BANDS
 
   return (
     <div>
@@ -77,7 +81,6 @@ export function MarksView({ asset, regimes }: Props) {
         measure={measure}
         focus={focus}
         onFocus={setFocus}
-        onLoad={onLoad}
       />
     </div>
   )

@@ -40,7 +40,7 @@ const PitchView = lazy(() => import('../components/putlab/views/PitchView').then
 const BakeOffView = lazy(() => import('../components/putlab/views/BakeOffView').then((m) => ({ default: m.BakeOffView })))
 const GlossaryView = lazy(() => import('../components/putlab/views/GlossaryView').then((m) => ({ default: m.GlossaryView })))
 const PortfolioView = lazy(() => import('../components/putlab/views/PortfolioView').then((m) => ({ default: m.PortfolioView })))
-const MarksView = lazy(() => import('../components/putlab/views/MarksView').then((m) => ({ default: m.MarksView })))
+const MarksView = lazy(() => import('../marks/MarksView').then((m) => ({ default: m.MarksView })))
 const RegimeView = lazy(() => import('../components/putlab/views/RegimeView').then((m) => ({ default: m.RegimeView })))
 const OverlayView = lazy(() => import('../book/OverlayView').then((m) => ({ default: m.OverlayView })))
 const SurfaceView = lazy(() => import('../components/putlab/views/SurfaceView').then((m) => ({ default: m.SurfaceView })))

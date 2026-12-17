@@ -205,9 +205,12 @@ test.describe('a kept tab still opens on the shared controls', () => {
   })
 
   test('a read a tab started is aborted when the tab hides, not left to land out of sight', async ({ page }) => {
-    // Marks reads its name in an effect; hiding the tab tears the effect down.
-    // Every read is counted, not just one: React's dev StrictMode mounts each
-    // effect twice, so one read is aborted at mount whatever hiding does.
+    // Marks reads its name through useResource: the tab and its chart are two
+    // readers of one request, whose abort is reference-counted. Hiding the tab
+    // tears down both subscriptions, and the last to leave aborts it, so this
+    // also proves the count reaches zero when a whole tab hides. Every read is
+    // counted, not just one, so the test holds whether or not StrictMode's
+    // double mount starts (and aborts) a read of its own.
     const isMarks = (r: Request) => new URL(r.url()).pathname === '/api/putlab/marks'
     const started: Request[] = []
     const failed: Request[] = []
