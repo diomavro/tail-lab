@@ -98,12 +98,12 @@ describe('buildGrid', () => {
 })
 
 describe('stepOf', () => {
-  test('each step includes its upper bound, with float slack', () => {
+  test('each step includes its upper bound, with 1e-9 of float slack', () => {
     expect(stepOf(0.05)).toBe(0)
     expect(stepOf(0.25)).toBe(0)
+    expect(stepOf(0.25 + 1e-10)).toBe(0) // a rounding error above the bound
     expect(stepOf(0.2500001)).toBe(1)
     expect(stepOf(0.75)).toBe(2)
-    expect(stepOf(0.7 + 0.05)).toBe(2) // 0.75000000000000001 in floats
     expect(stepOf(1)).toBe(3)
   })
 })
