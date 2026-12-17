@@ -1,9 +1,9 @@
 import { Component, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { UniverseMember } from '../api/client'
-import { deltaLabel, PUTLAB_DEFAULT_CONTROLS, type PutLabControls, type RankSort } from '../components/putlab/types'
+import { PUTLAB_DEFAULT_CONTROLS, type PutLabControls, type RankSort } from '../components/putlab/types'
 import { WorkspaceView } from '../components/putlab/views/WorkspaceView'
-import { fmtPrice } from '../components/putlab/format'
+import { datelineRows, namesAsset as tabNamesAsset } from './dateline'
 import { FeedbackPanel } from './FeedbackPanel'
 import { ParamRail } from './ParamRail'
 import './putlab.css'
@@ -190,46 +190,13 @@ export function PutLab() {
     : sv && surface.status === 'ready'
       ? surface.data.as_of
       : null
-  // One name's identity (and its data-quality tag) heads the dateline only on
-  // the tabs that read that name: elsewhere it would describe a position the
-  // tab is not showing. The backtest's spot, strike and r likewise only on the
-  // Workspace -- its read is gated off every other tab, so off-tab it is the
-  // last Workspace run's, possibly for another name.
-  const namesAsset = RAIL[tab].includes('universe')
+  const namesAsset = tabNamesAsset(tab)
 
-  const dateline = useMemo(() => {
-    const rows: { k: string; v: string }[] = []
-    const member = universe.find((m) => m.symbol.toLowerCase() === controls.asset.toLowerCase())
-    if (tab === 'book') {
-      rows.push({ k: 'Underlying', v: 'S&P 500 total return' })
-    } else if (namesAsset) {
-      rows.push({ k: 'Name', v: `${controls.asset.toUpperCase()} ${member?.name ?? ''}`.trim() })
-    }
-    if (tab === 'surface') {
-      // The Surface's own session, not the backtest's: its spot is the chain's.
-      if (sv) {
-        const anchor = sv.anchors.readings[0]
-        rows.push({ k: 'Spot', v: fmtPrice(sv.spot) })
-        if (anchor) rows.push({ k: 'Anchor', v: `K ${anchor.strike.toFixed(0)} · ${sv.moneyness_pct}% OOM` })
-        rows.push({ k: 'Expiry', v: `${sv.expiration} · ${sv.t_days} days` })
-      }
-    } else if (btHere) {
-      rows.push({ k: 'Spot', v: fmtPrice(btHere.spot) })
-      const last = btHere.cycles[btHere.cycles.length - 1]
-      rows.push({
-        k: 'Strike',
-        // The run's own rule, never the rail's: for one debounce they differ.
-        v:
-          btHere.strike_rule === 'delta' && btHere.target_delta != null
-            ? `${deltaLabel(btHere.target_delta)} · latest roll K ${last ? fmtPrice(last.strike) : '—'}`
-            : `${fmtPrice(btHere.spot * (1 - (btHere.moneyness_pct ?? 0) / 100))} (${btHere.moneyness_pct}% OOM)`,
-      })
-      rows.push({ k: 'r', v: `${(btHere.rate * 100).toFixed(2)}%` })
-    }
-    if (regimes) rows.push({ k: 'Regime', v: regimes.current })
-    if (vix) rows.push({ k: 'VIX', v: vix.close.toFixed(1) })
-    return rows
-  }, [tab, namesAsset, universe, controls.asset, btHere, sv, regimes, vix])
+  const dateline = useMemo(
+    () =>
+      datelineRows({ tab, asset: controls.asset, universe, backtest: btHere, surface: sv, regimes, vix }),
+    [tab, universe, controls.asset, btHere, sv, regimes, vix],
+  )
 
   const railSections = RAIL[tab]
 
