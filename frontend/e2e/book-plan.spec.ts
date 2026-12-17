@@ -143,6 +143,16 @@ test('typing a number sends one request, not one per keystroke', async ({ page }
   expect(seen.length).toBe(1)
 })
 
+test('a plan already run is not rerun when the reader comes back to it (docs/adr/0038)', async ({ page }) => {
+  await openPlan(page)
+  await expect(page.getByTestId('plan-share')).toBeVisible()
+  const plan = page.getByRole('radiogroup', { name: 'Plan' })
+  await plan.getByText('Lump sum').click()
+  await plan.getByText('Monthly contributions').click()
+  await expect(page.getByTestId('plan-share')).toBeVisible()
+  expect(apiRequests(page).filter((p) => p === '/api/putlab/book-plan')).toHaveLength(1)
+})
+
 test('a server failure reads as a failure, not as nothing to plan', async ({ page }) => {
   await mockPutLabApi(page, { fail: ['/api/putlab/book-plan'] })
   await page.goto('/')

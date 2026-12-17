@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
 import type { BookDividendBasis, BookPlanParams, LegKey, ModelPlanParams } from '../api/book'
 import { fmtFixed } from '../components/putlab/format'
 
-// Formatters and the input debounce shared by the Book's two plan sources.
+// Formatters shared by the Book's two plan sources. (Their input debounce is
+// the read handle's: resources.ts's PLAN_DEBOUNCE_MS.)
 
 export const pct = (x: number, digits = 1) => `${fmtFixed(x * 100, digits)}%`
 export const pp = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(2)}pp`
@@ -25,17 +25,6 @@ export const MAX_AMOUNT = 1e9
 
 export const amount = (raw: string, floor: number): number =>
   Math.min(MAX_AMOUNT, Math.max(floor, Number(raw)))
-
-/** ``value`` once it has stopped changing for ``ms`` -- each plan request
- *  costs ~2 s of server time, so a typed number must not fire per keystroke. */
-export function useDebounced<T>(value: T, ms = 400): T {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const id = setTimeout(() => setSettled(value), ms)
-    return () => clearTimeout(id)
-  }, [value, ms])
-  return settled
-}
 
 // ---- The Book's page-scoped plan state (docs/adr/0028: inputs no other tab
 // reads stay in their page). OverlayView owns it so the plan bar can sit above

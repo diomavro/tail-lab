@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
-import { ApiError } from '../api/http'
-import { fetchModelPlan, type ModelPlanParams, type ModelPlanResponse } from '../api/book'
-import { pct, usd, useDebounced } from './planFormat'
+import type { ModelPlanParams } from '../api/book'
+import { useResource } from '../shared/useResource'
+import { pct, usd } from './planFormat'
 import { PlanVerdict } from './PlanVerdict'
+import { modelPlan, PLAN_DEBOUNCE_MS } from './resources'
 
 /* The Book's model-priced, contribution-funded plan (docs/adr/0027 §2-3).
  *
@@ -13,34 +13,8 @@ import { PlanVerdict } from './PlanVerdict'
  * in the Book's plan bar.
  */
 
-type State =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; data: ModelPlanResponse }
-
 export function ModelPlan({ params, narrow }: { params: ModelPlanParams; narrow: boolean }) {
-  const [state, setState] = useState<State>({ status: 'loading' })
-  const settled = useDebounced(params)
-
-  useEffect(() => {
-    const ctl = new AbortController()
-    setState({ status: 'loading' })
-    fetchModelPlan(settled, ctl.signal)
-      .then((data) => setState({ status: 'ready', data }))
-      .catch((err: unknown) => {
-        if (ctl.signal.aborted) return
-        setState({
-          status: 'error',
-          message:
-            err instanceof ApiError && err.status === 404
-              ? `Nothing to price: ${err.message}.`
-              : err instanceof Error
-                ? err.message
-                : String(err),
-        })
-      })
-    return () => ctl.abort()
-  }, [settled])
+  const state = useResource(modelPlan, params, { debounceMs: PLAN_DEBOUNCE_MS })
 
   return (
     <div className="pl-book-result">
@@ -64,11 +38,12 @@ export function ModelPlan({ params, narrow }: { params: ModelPlanParams; narrow:
         criterion (docs/adr/0004, docs/adr/0027): only the real-quote source can show a hedge paying for itself.
       </p>
       {state.status === 'loading' && <p className="pl-lede">Pricing every month…</p>}
-      {state.status === 'ready' && settled !== params && (
+      {state.status === 'ready' && state.stale && (
         <p className="pl-updating" role="status" data-testid="updating">
           Updating for your new inputs…
         </p>
       )}
+      {state.status === 'absent' && <p className="pl-caveat">Nothing to price: {state.message}.</p>}
       {state.status === 'error' && <p className="pl-caveat">{state.message}</p>}
       {state.status === 'ready' && state.data.plan.refusal && (
         <p className="pl-caveat" data-testid="plan-refusal">

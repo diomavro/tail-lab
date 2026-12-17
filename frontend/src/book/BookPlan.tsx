@@ -1,13 +1,9 @@
-import { useEffect, useState } from 'react'
-import { ApiError } from '../api/http'
-import {
-  fetchBookPlan,
-  type BookPlanParams,
-  type BookPlanResponse,
-  type ComparatorOption,
-} from '../api/book'
-import { COMPARATOR_BUTTONS, legSource, NO_BILLS_REASON, pct, usd, useDebounced } from './planFormat'
+import { useEffect } from 'react'
+import type { BookPlanParams, ComparatorOption } from '../api/book'
+import { useResource } from '../shared/useResource'
+import { COMPARATOR_BUTTONS, legSource, NO_BILLS_REASON, pct, usd } from './planFormat'
 import { PlanVerdict } from './PlanVerdict'
+import { bookPlan, PLAN_DEBOUNCE_MS } from './resources'
 
 /* The Book in contributions mode (docs/adr/0027 §3), priced from real quotes.
  *
@@ -17,11 +13,6 @@ import { PlanVerdict } from './PlanVerdict'
  * you begin it. Its inputs live in the Book's plan bar; this renders the
  * result they drive.
  */
-
-type State =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; data: BookPlanResponse }
 
 export function BookPlan({
   params,
@@ -34,33 +25,12 @@ export function BookPlan({
   onOptions: (options: ComparatorOption[]) => void
   narrow: boolean
 }) {
-  const [state, setState] = useState<State>({ status: 'loading' })
-  const settled = useDebounced(params)
-
+  const state = useResource(bookPlan, params, { debounceMs: PLAN_DEBOUNCE_MS })
+  // Each response's comparator list goes up to the plan bar once.
+  const comparators = state.status === 'ready' ? state.data.plan.comparators : null
   useEffect(() => {
-    const ctl = new AbortController()
-    setState({ status: 'loading' })
-    fetchBookPlan(settled, ctl.signal)
-      .then((data) => {
-        onOptions(data.plan.comparators)
-        setState({ status: 'ready', data })
-      })
-      .catch((err: unknown) => {
-        if (ctl.signal.aborted) return
-        setState({
-          status: 'error',
-          message:
-            err instanceof ApiError && err.status === 404
-              ? `Nothing to plan: ${err.message}.`
-              : err instanceof Error
-                ? err.message
-                : String(err),
-        })
-      })
-    return () => ctl.abort()
-    // onOptions is a state setter's wrapper; the request depends on the inputs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settled])
+    if (comparators !== null) onOptions(comparators)
+  }, [comparators, onOptions])
 
   const plan = state.status === 'ready' ? state.data.plan : null
   // A refused comparator already says why under the plan bar; say it once.
@@ -109,11 +79,12 @@ export function BookPlan({
         under &ldquo;How much to hold&rdquo;.
       </p>
       {state.status === 'loading' && <p className="pl-lede">Running every start month…</p>}
-      {state.status === 'ready' && settled !== params && (
+      {state.status === 'ready' && state.stale && (
         <p className="pl-updating" role="status" data-testid="updating">
           Updating for your new inputs…
         </p>
       )}
+      {state.status === 'absent' && <p className="pl-caveat">Nothing to plan: {state.message}.</p>}
       {state.status === 'error' && <p className="pl-caveat">{state.message}</p>}
       {plan?.refusal && !refusalShownAbove && (
         <p className="pl-caveat" data-testid="plan-refusal">
