@@ -1253,9 +1253,27 @@ def load_ohlcv_prices(store: LakeStore, asset: str, as_of: dt.date) -> pd.Series
     try:
         bronze = store.read_bronze_as_of(dataset_id(asset), as_of)
     except DataNotKnown as exc:
-        raise DataNotKnown(f"no OHLCV for {asset} known as of {as_of.isoformat()}") from exc
+        raise DataNotKnown(_no_ohlcv(asset, as_of)) from exc
+    return _ohlcv_closes(bronze, asset, as_of)
+
+
+def load_ohlcv_prices_cited(store: LakeStore, asset: str, as_of: dt.date) -> tuple[pd.Series, str]:
+    """:func:`load_ohlcv_prices` plus the id of the snapshot those closes came
+    from, both from one resolution (``LakeStore.read_bronze_snapshot_as_of``)."""
+    try:
+        read = store.read_bronze_snapshot_as_of(dataset_id(asset), as_of)
+    except DataNotKnown as exc:
+        raise DataNotKnown(_no_ohlcv(asset, as_of)) from exc
+    return _ohlcv_closes(read.frame, asset, as_of), read.snapshot_id
+
+
+def _no_ohlcv(asset: str, as_of: dt.date) -> str:
+    return f"no OHLCV for {asset} known as of {as_of.isoformat()}"
+
+
+def _ohlcv_closes(bronze: pd.DataFrame, asset: str, as_of: dt.date) -> pd.Series:
     if bronze.empty:
-        raise DataNotKnown(f"no OHLCV for {asset} known as of {as_of.isoformat()}")
+        raise DataNotKnown(_no_ohlcv(asset, as_of))
     return _close_series(bronze)
 
 

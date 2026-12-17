@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from tail_lab.api import deps
 from tail_lab.api.main import app
-from tail_lab.lake.store import DeltaLakeStore
+from tail_lab.lake.store import BronzeSnapshot, DeltaLakeStore
 from tail_lab.research import dividends
 from tail_lab.research.quote_coverage import COVERAGE_SYMBOLS
 from tests.test_api_putlab import _seed_ohlcv, _seed_vix
@@ -49,6 +49,10 @@ class RecordingStore(DeltaLakeStore):
     ) -> pd.DataFrame:
         self.reads.append(("read_bronze_columns_as_of", dataset))
         return super().read_bronze_columns_as_of(dataset, as_of, columns)
+
+    def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> BronzeSnapshot:
+        self.reads.append(("read_bronze_snapshot_as_of", dataset))
+        return super().read_bronze_snapshot_as_of(dataset, as_of)
 
     def bronze_snapshot_id(self, dataset: str, as_of: dt.date) -> str:
         self.reads.append(("bronze_snapshot_id", dataset))
@@ -203,7 +207,8 @@ def test_it_never_reads_the_chain_or_the_optionsdx_panel(
             == 200
         )
     datasets = {dataset for _method, dataset in store.reads}
-    assert datasets  # the recorder saw the reads that did happen
+    # The recorder saw the reads that did happen, OHLCV and VIX included.
+    assert {"ohlcv_spy", "ohlcv_aapl", "vix", "tiingo_eod"} <= datasets
     assert datasets <= {"ohlcv_spy", "ohlcv_aapl", f"ohlcv_{UNCOLLECTED}", "vix", "tiingo_eod"}
     assert not any("option" in d for d in datasets)
 

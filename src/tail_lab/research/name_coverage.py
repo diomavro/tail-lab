@@ -13,12 +13,14 @@ name listed mid-year or missing a stretch shows as present < expected. A name
 session SPY lacks is not counted (present never exceeds expected).
 
 Point-in-time: every read is an as-of read on the one date given -- OHLCV
-through ``load_ohlcv_series``, Tiingo through the memoised ``tiingo_eod``
-snapshot (``research/dividends.py``), VIX through ``load_vix_close`` -- so a
-partition ingested after ``as_of`` is never counted. The result names each
-snapshot it read (:attr:`NameCoverage.snapshot_ids`), which the route logs
-but does not serve: the response shape predates it (``docs/adr/0037``
-Decision 5).
+through ``load_ohlcv_prices_cited`` (the closes ``load_ohlcv_series`` reads),
+Tiingo through the memoised ``tiingo_eod`` snapshot (``research/dividends.py``),
+VIX through ``load_vix_close_cited`` -- so a partition ingested after ``as_of``
+is never counted. Each read returns the id of the partition it read, from the
+same resolution, and the result names them (:attr:`NameCoverage.snapshot_ids`):
+no id comes from a second lookup, which could resolve to a partition ingested
+since and would cost another Delta-log open. The route logs the ids but does
+not serve them: the response shape predates them (``docs/adr/0037`` Decision 5).
 """
 
 from __future__ import annotations
@@ -29,12 +31,11 @@ from dataclasses import dataclass
 import pandas as pd
 from pydantic import BaseModel
 
-from tail_lab.contracts.ohlcv import dataset_id
 from tail_lab.lake.store import DataNotKnown, LakeStore
-from tail_lab.research.backtest.put_roll import load_ohlcv_series
-from tail_lab.research.dividends import dividend_snapshot_id, session_dates
+from tail_lab.research.backtest.put_roll import load_ohlcv_prices_cited
+from tail_lab.research.dividends import session_dates
 from tail_lab.research.quote_coverage import COVERAGE_SYMBOLS
-from tail_lab.research.regimes.timeline import VIX_DATASET, load_vix_close
+from tail_lab.research.regimes.timeline import load_vix_close_cited
 
 #: The calendar every name is measured against.
 REFERENCE_SYMBOL = "spy"
@@ -123,12 +124,15 @@ def _by_year(dates: pd.DatetimeIndex | None, reference: pd.DatetimeIndex) -> lis
     ]
 
 
-def _ohlcv_sessions(store: LakeStore, symbol: str, as_of: dt.date) -> pd.DatetimeIndex | None:
+def _ohlcv_sessions(
+    store: LakeStore, symbol: str, as_of: dt.date
+) -> tuple[pd.DatetimeIndex, str] | None:
+    """The sessions of ``symbol``'s OHLCV snapshot and its id, or ``None``."""
     try:
-        prices, _ = load_ohlcv_series(store, symbol, as_of)
+        prices, snapshot_id = load_ohlcv_prices_cited(store, symbol, as_of)
     except LookupError:
         return None
-    return pd.DatetimeIndex(prices.index)
+    return pd.DatetimeIndex(prices.index), snapshot_id
 
 
 def compute_name_coverage(store: LakeStore, *, symbol: str, as_of: dt.date) -> NameCoverage:
@@ -138,35 +142,39 @@ def compute_name_coverage(store: LakeStore, *, symbol: str, as_of: dt.date) -> N
     Raises :class:`DataNotKnown` when the lake holds no SPY calendar, or
     neither dataset for the name."""
     name = symbol.lower()
-    reference = _ohlcv_sessions(store, REFERENCE_SYMBOL, as_of)
-    if reference is None:
+    spy = _ohlcv_sessions(store, REFERENCE_SYMBOL, as_of)
+    if spy is None:
         raise DataNotKnown("no SPY calendar known as of that date")
-    snapshot_ids = [store.bronze_snapshot_id(dataset_id(REFERENCE_SYMBOL), as_of)]
-    own = reference if name == REFERENCE_SYMBOL else _ohlcv_sessions(store, name, as_of)
-    if own is not None and name != REFERENCE_SYMBOL:
-        snapshot_ids.append(store.bronze_snapshot_id(dataset_id(name), as_of))
+    reference, spy_snapshot = spy
+    snapshot_ids = [spy_snapshot]
+    own: pd.DatetimeIndex | None = reference
+    if name != REFERENCE_SYMBOL:
+        read = _ohlcv_sessions(store, name, as_of)
+        own = None if read is None else read[0]
+        if read is not None:
+            snapshot_ids.append(read[1])
     tiingo = session_dates(store, name, as_of)
-    if own is None and tiingo is None:
+    if own is None and tiingo.dates is None:
         raise DataNotKnown(f"no OHLCV or Tiingo rows for {name!r}")
-    tiingo_snapshot = dividend_snapshot_id(store, as_of)
-    if tiingo_snapshot is not None:
-        snapshot_ids.append(tiingo_snapshot)
+    if tiingo.snapshot_id is not None:
+        snapshot_ids.append(tiingo.snapshot_id)
     try:
-        vix: pd.DatetimeIndex | None = pd.DatetimeIndex(load_vix_close(store, as_of=as_of).index)
+        vix_close, vix_snapshot = load_vix_close_cited(store, as_of=as_of)
     except LookupError:
-        vix = None
-    if vix is not None:
-        snapshot_ids.append(store.bronze_snapshot_id(VIX_DATASET, as_of))
+        vix: pd.DatetimeIndex | None = None
+    else:
+        vix = pd.DatetimeIndex(vix_close.index)
+        snapshot_ids.append(vix_snapshot)
     return NameCoverage(
         coverage=SymbolCoverage(
             symbol=name,
             as_of=as_of,
             ohlcv=_by_year(own, reference),
-            tiingo_eod=_by_year(tiingo, reference),
+            tiingo_eod=_by_year(tiingo.dates, reference),
             vix=_by_year(vix, reference),
             quotes_collected=name in COVERAGE_SYMBOLS,
         ),
         has_ohlcv=own is not None,
-        has_tiingo=tiingo is not None,
+        has_tiingo=tiingo.dates is not None,
         snapshot_ids=tuple(snapshot_ids),
     )

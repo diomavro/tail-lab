@@ -35,6 +35,7 @@ import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from functools import reduce
 from pathlib import Path
 
@@ -72,6 +73,15 @@ LAKE_WRITE_ERRORS: tuple[type[Exception], ...] = (DeltaError, pa.ArrowException,
 #: ``DeltaError``, an unreadable log directory ``OSError``. A missing dataset
 #: or column is not a fault but an absence (``LookupError``/``KeyError``).
 LAKE_READ_ERRORS: tuple[type[Exception], ...] = LAKE_WRITE_ERRORS
+
+
+@dataclass(frozen=True)
+class BronzeSnapshot:
+    """One as-of bronze read and the id of the partition it came from, both
+    from ONE resolution (:meth:`LakeStore.read_bronze_snapshot_as_of`)."""
+
+    frame: pd.DataFrame
+    snapshot_id: str
 
 
 class DataNotKnown(LookupError):
@@ -216,6 +226,14 @@ class LakeStore(ABC):
         snapshot exists on or before ``as_of``, and ``KeyError`` for any
         column not present in the dataset's schema.
         """
+
+    @abstractmethod
+    def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> BronzeSnapshot:
+        """:meth:`read_bronze_as_of` plus the :meth:`bronze_snapshot_id` of the
+        partition it actually read. A separate :meth:`bronze_snapshot_id` call
+        resolves ``as_of`` again, so an ingest landing between the two can make
+        a result cite a partition it never counted; this cannot. Raises
+        ``LookupError`` as :meth:`read_bronze_as_of` does."""
 
     @abstractmethod
     def bronze_snapshot_id(self, dataset: str, as_of: dt.date) -> str:
@@ -515,6 +533,13 @@ class DeltaLakeStore(LakeStore):
         # for those this copy is hundreds of MB, not a rounding error.
         return self._cached_partition(dataset, as_of)[1].copy()
 
+    def read_bronze_snapshot_as_of(self, dataset: str, as_of: dt.date) -> BronzeSnapshot:
+        snapshot_date, frame = self._cached_partition(dataset, as_of)
+        table_uri = self._table_uri(self._bronze_table_key(dataset))
+        return BronzeSnapshot(
+            frame.copy(), self._partition_snapshot_id(table_uri, dataset, snapshot_date)
+        )
+
     #: Max distinct history reads kept in memory (each ~1 MB for the credit family).
     _HISTORY_CACHE_MAX = 4
 
@@ -686,6 +711,10 @@ class DeltaLakeStore(LakeStore):
         """
         table_uri = self._table_uri(self._bronze_table_key(dataset))
         snapshot_date = self._resolve_cached(table_uri, dataset, as_of)
+        return self._partition_snapshot_id(table_uri, dataset, snapshot_date)
+
+    def _partition_snapshot_id(self, table_uri: str, dataset: str, snapshot_date: dt.date) -> str:
+        """The id of one already-resolved partition: no second resolution."""
         # Memoized on (dataset, resolved partition). Bronze is immutable and
         # `write_bronze` no-ops on an existing partition, so the digest for a
         # resolved snapshot can never change and the memo is trivially correct.

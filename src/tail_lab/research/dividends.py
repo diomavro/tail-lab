@@ -43,6 +43,7 @@ __all__ = [
     "DividendLookup",
     "IndexHistory",
     "SymbolDividends",
+    "SymbolSessions",
     "dividend_lookup",
     "dividend_snapshot_id",
     "index_history",
@@ -183,15 +184,27 @@ def dividend_lookup(store: LakeStore, symbol: str, as_of: dt.date) -> SymbolDivi
     return SymbolDividends(series.at, snapshot_id)
 
 
-def session_dates(store: LakeStore, symbol: str, as_of: dt.date) -> pd.DatetimeIndex | None:
+@dataclass(frozen=True)
+class SymbolSessions:
+    """A symbol's ``tiingo_eod`` sessions plus the snapshot they came from
+    (``None`` when there was no snapshot)."""
+
+    #: ``None`` when there is no snapshot or it lacks the symbol.
+    dates: pd.DatetimeIndex | None
+    snapshot_id: str | None
+
+
+def session_dates(store: LakeStore, symbol: str, as_of: dt.date) -> SymbolSessions:
     """The sessions ``symbol`` has a ``tiingo_eod`` row for in the snapshot
     known on ``as_of``, read from the memoised snapshot (never re-read per
-    symbol). ``None`` when there is no snapshot or it lacks the symbol."""
+    symbol), and that snapshot's id -- from the same lookup, so a caller
+    citing it needs no second one."""
     found = _read(store, as_of)
     if found is None:
-        return None
-    series = found[0].yields.get(symbol.lower())
-    return None if series is None else series.session_dates
+        return SymbolSessions(None, None)
+    snapshot, snapshot_id = found
+    series = snapshot.yields.get(symbol.lower())
+    return SymbolSessions(None if series is None else series.session_dates, snapshot_id)
 
 
 def index_history(store: LakeStore, as_of: dt.date) -> IndexHistory | None:

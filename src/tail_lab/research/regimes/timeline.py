@@ -82,9 +82,22 @@ def load_vix_close(store: LakeStore, *, as_of: dt.date) -> pd.Series:
         bronze = store.read_bronze_as_of(VIX_DATASET, as_of)
     except DataNotKnown as exc:
         raise DataNotKnown(f"no VIX known as of {as_of.isoformat()}") from exc
+    return _vix_close(bronze, as_of)
+
+
+def load_vix_close_cited(store: LakeStore, *, as_of: dt.date) -> tuple[pd.Series, str]:
+    """:func:`load_vix_close` plus the id of the snapshot that series came
+    from, both from one resolution (``LakeStore.read_bronze_snapshot_as_of``)."""
+    try:
+        read = store.read_bronze_snapshot_as_of(VIX_DATASET, as_of)
+    except DataNotKnown as exc:
+        raise DataNotKnown(f"no VIX known as of {as_of.isoformat()}") from exc
+    return _vix_close(read.frame, as_of), read.snapshot_id
+
+
+def _vix_close(bronze: pd.DataFrame, as_of: dt.date) -> pd.Series:
     if bronze.empty:
         raise DataNotKnown(f"no VIX known as of {as_of.isoformat()}")
-
     ordered = bronze.sort_values("date").drop_duplicates(subset="date", keep="last")
     return pd.Series(
         ordered["close"].to_numpy(dtype=float),
