@@ -211,6 +211,7 @@ def test_backtest_emits_structured_run_log(client: TestClient, caplog) -> None:
     assert "ohlcv_snapshot=" in line  # bronze snapshot id read
     assert "code_sha=" in line
     assert "n_cycles=" in line and "roi_on_premium=" in line  # headline outputs
+    assert "benchmark_annualized=" in line  # the hurdle, from the research result
 
 
 def test_backtest_miss_is_logged(client: TestClient, caplog) -> None:
