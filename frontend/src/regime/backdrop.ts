@@ -3,7 +3,9 @@ import type { RegimeSegment, RegimeTimelineView } from '../api/regime'
 import type { ResourceState } from '../shared/resourceState'
 
 /* The Regime tab's arithmetic and wording choices, with no React (docs/adr/0038
- * batch 6), moved verbatim out of RegimeView.tsx. */
+ * batch 6), moved out of RegimeView.tsx. signedPct and the card's residual
+ * line are verbatim; the rest keeps the view's expressions and conditions, in
+ * the same order, as functions the view calls. */
 
 /** A residual (a rate per year, 0.0219 = 2.19%) with its sign always printed,
  *  and a true minus (U+2212): the sign flip between calm and crisis is the
