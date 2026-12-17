@@ -110,7 +110,9 @@ def _seed_ohlcv(store: DeltaLakeStore, symbol: str, day: dt.date) -> None:
 
 def _tiingo(day: dt.date) -> pd.DataFrame:
     """Quarterly payers at a flat close of 100, each at its own yield, scaled
-    per partition."""
+    per partition. ``xlf`` also goes ex a special dividend on the
+    partition's own last session, so its q on that date differs from the
+    day before and the week before: a q read at any earlier date shows."""
     scale = PARTITIONS[day][2]
     n = 1300
     dates = pd.bdate_range(end=day, periods=n)
@@ -127,6 +129,8 @@ def _tiingo(day: dt.date) -> pd.DataFrame:
             }
         )
         frame.loc[np.arange(30, n, 63), "div_cash"] = 100.0 * annual_yield * scale / 4
+        if symbol == "xlf":
+            frame.loc[n - 1, "div_cash"] = 100.0 * annual_yield * scale
         frames.append(frame)
     return pd.concat(frames, ignore_index=True)
 
@@ -306,6 +310,11 @@ def test_the_yields_and_vols_differ_by_leg_so_a_swap_would_show() -> None:
     qs = [yields[s].at(DAY).q for s in LEGS]
     sigmas = [float(trailing_realized_vol(pd.Series(_closes(s, DAY))).iloc[-1]) for s in LEGS]
     assert len(set(qs)) == len(LEGS) and len(set(sigmas)) == len(LEGS)
+    # ...and a leg's q depends on the date it is read at, so a lookup dated
+    # before as_of would show.
+    xlf = yields["xlf"]
+    for earlier in (DAY - dt.timedelta(days=1), DAY - dt.timedelta(days=7)):
+        assert xlf.at(earlier).q != xlf.at(DAY).q, earlier
 
 
 def test_no_dividend_snapshot_quotes_at_q_zero_and_cites_none(tmp_path: Path) -> None:
