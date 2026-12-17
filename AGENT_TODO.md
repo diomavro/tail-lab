@@ -2845,9 +2845,11 @@ with the evidence — never the implementation.
       test already carry both (`MetricScreenComparison`, `SignalTestResult`).
       **`/api/putlab/backtest` done 2026-11-12**, the Workspace's headline:
       `compute_put_backtest` fills `PutBacktestResult.snapshot_ids` from
-      `put_roll.price_snapshot_ids` plus the dividend snapshot, the route
-      appends the SPY benchmark's snapshots when it read them (deduplicated:
-      SPY is its own benchmark) and stamps `code_sha`. The hero prints
+      `put_roll.price_snapshot_ids` plus the dividend snapshot, the SPY
+      benchmark's snapshots are appended when they were read (deduplicated:
+      SPY is its own benchmark; since ADR 0037 batch 6.2 by
+      `research/backtest/benchmark.compute_backtest_vs_benchmark`, from the
+      read's own resolution) and the route stamps `code_sha`. The hero prints
       "As of … · N bronze snapshots · <sha>" (`hero-provenance`) through
       a new shared `frontend/src/components/putlab/provenance.ts`, which the
       signal test's line now uses too. **Still open:** `/api/putlab/accuracy`,
@@ -2948,6 +2950,23 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       `tests/test_research_name_coverage.py` to Tiingo.
       `tests/test_research_dividends.py` spies on
       `read_bronze_columns_as_of`, so it changes too.
+- [ ] **Most price-path citations still come from a second lookup
+      (2026-12-17, ADR 0037 batch 6.2; predates it).** `put_roll.price_snapshot_ids`
+      resolves the OHLCV and panel ids again after `load_asof_series` has
+      read them. If the cached resolve (45 s TTL) expires in between and the
+      re-resolve finds a partition ingested since, the result cites a
+      partition it did not read. Callers: `compute_put_backtest` (the
+      asset's own ids), `portfolio.py`, `ranking.py` and `walk_forward.py`.
+      Separately, `quote_fills._panel_spot` takes the panel id from that
+      cache and, on a memo miss, scans a relation it resolves again,
+      uncached, so the memo can store one partition's spot under another's
+      id. The tape's benchmark no longer does the first
+      (`put_roll.load_asof_prices_cited`); it still inherits the second.
+      **Fix:** move the callers onto `load_asof_prices_cited` (or a variant
+      that also returns the vol proxy), outside `walk_forward.py`'s frozen
+      closure and after #212 lands for `ranking.py`; give `_panel_spot` one
+      resolution for the id and the scan. The race test pattern is in
+      `tests/test_research_backtest_benchmark.py`.
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from
       `metric_screen`, and `_returns` from `ranking`. Make them public.
