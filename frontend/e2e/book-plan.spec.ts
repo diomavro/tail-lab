@@ -150,6 +150,8 @@ test('a plan already run is not rerun when the reader comes back to it (docs/adr
   await plan.getByText('Lump sum').click()
   await plan.getByText('Monthly contributions').click()
   await expect(page.getByTestId('plan-share')).toBeVisible()
+  // Past PLAN_DEBOUNCE_MS (400), so a hit that refetches behind it still goes red.
+  await page.waitForTimeout(600)
   expect(apiRequests(page).filter((p) => p === '/api/putlab/book-plan')).toHaveLength(1)
 })
 

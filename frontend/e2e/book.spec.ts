@@ -311,6 +311,8 @@ test('a return to the Book is served from the page session, not refetched (docs/
   await page.getByRole('tab', { name: 'Glossary' }).click()
   await page.getByRole('tab', { name: 'Book' }).click()
   await expect(region(page, /PPUT/).first()).toBeVisible()
+  // Wait out any debounce, so a hit that refetches behind it still goes red.
+  await page.waitForTimeout(600)
   expect(apiRequests(page).filter((p) => p === '/api/putlab/hedge-overlay')).toHaveLength(1)
 })
 

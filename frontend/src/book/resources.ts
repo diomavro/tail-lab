@@ -2,6 +2,7 @@ import {
   fetchBookPlan,
   fetchHedgeOverlay,
   fetchModelPlan,
+  planQuery,
   type BookPlanParams,
   type BookPlanResponse,
   type HedgeOverlayResponse,
@@ -11,7 +12,8 @@ import {
 import { defineResource } from '../shared/resource'
 
 /* The Book's three reads (docs/adr/0038 batch 1). Each key is exactly the
- * read's real dependencies: the overlay has none, a plan every field it sends.
+ * read's real dependencies: the overlay has none, and a plan's key is the query
+ * string its fetcher sends (planQuery), so the two cannot drift apart.
  * Responses are kept for the page session, so a return to a plan already
  * seen, or to the lump-sum view, sends no request. */
 
@@ -29,13 +31,13 @@ export const hedgeOverlay = defineResource<typeof OVERLAY_PARAMS, HedgeOverlayRe
 })
 
 export const bookPlan = defineResource<BookPlanParams, BookPlanResponse>({
-  key: (p) => JSON.stringify([p.program, p.hedge_ratio, p.e0, p.monthly, p.comparator, p.horizon_years]),
+  key: (p) => planQuery(p).toString(),
   fetch: (params, signal) => fetchBookPlan(params, signal),
   cap: 20,
 })
 
 export const modelPlan = defineResource<ModelPlanParams, ModelPlanResponse>({
-  key: (p) => JSON.stringify([p.moneyness_pct, p.e0, p.monthly, p.put_share, p.horizon_years]),
+  key: (p) => planQuery(p).toString(),
   fetch: (params, signal) => fetchModelPlan(params, signal),
   cap: 20,
 })

@@ -4,8 +4,10 @@
 
 import { getJson } from './http'
 
-/** A plan's inputs as a query string, every field as sent. */
-function query(params: BookPlanParams | ModelPlanParams): URLSearchParams {
+/** A plan's inputs as the query string its fetcher sends, every field. The
+ *  Book's resources key on it too, so a cached plan is always the answer to
+ *  exactly the request that would be sent. */
+export function planQuery(params: BookPlanParams | ModelPlanParams): URLSearchParams {
   return new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))
 }
 
@@ -227,7 +229,7 @@ export interface BookPlanParams {
 }
 
 export function fetchBookPlan(params: BookPlanParams, signal?: AbortSignal): Promise<BookPlanResponse> {
-  return getJson<BookPlanResponse>('/api/putlab/book-plan', { query: query(params), signal })
+  return getJson<BookPlanResponse>('/api/putlab/book-plan', { query: planQuery(params), signal })
 }
 
 // ---- Book model plan (GET /api/putlab/book-plan/model) -- mirrors api/schemas.ModelPlanResponse.
@@ -267,5 +269,5 @@ export interface ModelPlanParams {
 }
 
 export function fetchModelPlan(params: ModelPlanParams, signal?: AbortSignal): Promise<ModelPlanResponse> {
-  return getJson<ModelPlanResponse>('/api/putlab/book-plan/model', { query: query(params), signal })
+  return getJson<ModelPlanResponse>('/api/putlab/book-plan/model', { query: planQuery(params), signal })
 }
