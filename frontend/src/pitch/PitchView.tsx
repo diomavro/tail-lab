@@ -1,7 +1,8 @@
-import { EVIDENCE as E, LIVE, gateLabel, ruleLabel, ruleShort, type EveryDay, type HedgeConfig, type Standalone } from '../content/pitch'
+import { EVIDENCE as E, LIVE, gateLabel, ruleLabel, ruleShort, type Standalone } from '../content/pitch'
 import { ConceptInfo } from '../components/putlab/ConceptInfo'
 import { fmtFixed } from '../components/putlab/format'
 import { Th } from '../components/putlab/Th'
+import { atBudgets, backX, bp, ci, fate, level, num, plural, pct, pp, refusalWords, sameClose, sameRule, signed5, strikeRefused1319 } from './words'
 
 /* The Pitch: does the put book have a genuine edge? (docs/adr/0021, 2026-10-27
  * amendment.) Verdict first, then the evidence, then how to kill or rescue it.
@@ -26,40 +27,6 @@ function D({ d }: { d: string }) {
   return <span className="pl-date">{d}</span>
 }
 
-/** Signed percent with a true minus, at `digits` decimals. */
-function pct(x: number, digits = 1): string {
-  return `${x < 0 ? '−' : x > 0 ? '+' : ''}${Math.abs(x * 100).toFixed(digits)}%`
-}
-/** A level (a yield, a budget), unsigned: "+1.9%" would read as a change. */
-function level(x: number, digits = 1): string {
-  return `${(x * 100).toFixed(digits)}%`
-}
-/** Signed percentage points per year. */
-function pp(x: number | null, digits = 2): string {
-  if (x === null) return '—'
-  return `${x < 0 ? '−' : '+'}${Math.abs(x * 100).toFixed(digits)}pp/yr`
-}
-function bp(x: number): string {
-  return `${x < 0 ? '−' : '+'}${Math.abs(x * 10000).toFixed(1)}bp/yr`
-}
-function ci(c: readonly number[]): string {
-  return `[${fmtFixed(c[0]!)}, ${fmtFixed(c[1]!)}]`
-}
-/** fmtFixed, or a dash where the generator wrote null (no roll taken). */
-function num(x: number | null, digits = 2): string {
-  return x === null ? '—' : fmtFixed(x, digits)
-}
-/** A signed difference in terminal wealth, at 5 dp so a near-tie shows as one. */
-function signed5(x: number): string {
-  return `${x < 0 ? '−' : '+'}${Math.abs(x).toFixed(5)}`
-}
-/** Timing signals read from the close the put is bought at (pitch_evidence.py). */
-function sameClose(gate: string): boolean {
-  return /^(put_rich|put_cost|alpha)/.test(gate)
-}
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
-}
 /** The long rule label, swapped for a short one on a phone (putlab.css). */
 /** `budget`: on a phone the Budget/roll column is off-screen, so the short
  *  label carries it -- otherwise one rule's books read as three identical rows. */
@@ -92,20 +59,6 @@ const PAPER_PEAK = 2
  *  back), or no such put (premium bled). Not by calendar year. */
 const ddPaper = deeperDd.filter((c) => (c.max_dd_peak_put?.mark_multiple ?? 0) > PAPER_PEAK)
 const ddBled = deeperDd.filter((c) => !ddPaper.includes(c))
-/** Configs of one rule that share `key` (a span, a put), so the shared part is
- *  written once with the budgets listed: the three budgets of one rule often
- *  share the very same peak put. */
-function sameRule(cs: HedgeConfig[], key: (c: HedgeConfig) => string): HedgeConfig[][] {
-  const m = new Map<string, HedgeConfig[]>()
-  for (const c of cs) {
-    const k = `${c.rule}|${key(c)}`
-    m.set(k, [...(m.get(k) ?? []), c])
-  }
-  return [...m.values()]
-}
-const atBudgets = (g: HedgeConfig[]) =>
-  `${ruleLabel(g[0]!.rule)}, at ${g.map((c) => (c.budget * 100).toFixed(2)).join('/')}%`
-const fate = (x: number) => (x === 0 ? 'expired worthless' : `ended at ${fmtFixed(x, 2)}× its cost`)
 const budgetsPerRule = new Set(SPY.hedge.configs.map((c) => c.budget)).size
 const hedgeRules = [...new Set(SPY.hedge.configs.map((c) => c.rule))]
 const rulesAlwaysLose = hedgeRules.filter((r) => SPY.hedge.configs.filter((c) => c.rule === r).every((c) => c.edge <= 0))
@@ -157,33 +110,8 @@ const notCrisisIs = {
   perTest: Math.max(...notCrisisSmallest.map((x) => x.is_skipped.length)),
   skipped: [...new Set(notCrisisSmallest.flatMap((x) => x.is_skipped))].sort(),
 }
-/** Every-session refusals in words, largest first. */
-const GUARD_WORDS: Record<string, string> = {
-  strike: 'had no listed strike within 1pp of the depth',
-  spread: 'quoted a spread over the cap',
-  no_bid: 'had no bid',
-  no_expiry: 'listed no expiry 28 days out',
-  no_quotes: 'had no quotes',
-  expiry_beyond_panel: 'would have held a put expiring after the panel ends',
-  other: 'were refused by another guard',
-}
-function refusalWords(ev: EveryDay): string {
-  return Object.entries(ev.refused_by_guard)
-    .sort((a, b) => b[1] - a[1])
-    .map(([g, n]) => `${n.toLocaleString('en-US')} ${GUARD_WORDS[g] ?? g}`)
-    .join(', ')
-}
-/** Strike-guard refusals from 2013 through 2019. */
-function strikeRefused1319(ev: EveryDay): number {
-  return Object.entries(ev.strike_refused_by_year)
-    .filter(([y]) => y >= '2013' && y <= '2019')
-    .reduce((a, [, n]) => a + n, 0)
-}
 const qqq20 = QQQ.standalone['20pct_4w_hold']!
 const qqq15 = QQQ.standalone['15pct_4w_hold']!
-/** "a return of +227.5 on its premium (228.5× the premium back)": the page
- *  defines return on premium as payback ÷ cost − 1, so the multiple is +1. */
-const backX = (roi: number) => `a return of +${fmtFixed(roi, 1)} on its premium (${fmtFixed(roi + 1, 1)}× the premium back)`
 const ovl = T.bh.smallest_p_overlap
 const spreadOff = C08.spread_guard_off
 const c08Gaps = C08.months_without_roll_date
