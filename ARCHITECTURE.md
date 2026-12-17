@@ -95,13 +95,16 @@ documented.
 src/tail_lab/
 ├── contracts/               # Leaf layer. pandera/pydantic schemas + shared
 │   │                        # DTOs. Imports nothing else in tail_lab.
-│   ├── datasets.py          # One pandera schema per core dataset (OhlcvRow,
-│   │                        # VolComplexRow, RatesRow, CreditRow, EventRow,
-│   │                        # OptionChainRow) — see docs/DATA_CONTRACTS.md.
-│   ├── events.py            # EventRecord (scheduled + manual calendar).
-│   └── metrics.py           # SensitivityMetricResult, BacktestResult,
-│                             # CandidateResult — DTOs shared by research
-│                             # and api so the two never drift.
+│   ├── <dataset>.py         # One module per dataset (ohlcv.py, vix.py,
+│   │                        # option_chain.py, credit.py, ... — the full list
+│   │                        # is in CLAUDE.md), each with its schema; see
+│   │                        # docs/DATA_CONTRACTS.md.
+│   ├── hypothesis.py        # RuleSpec, the key verdict memory files under.
+│   └── regime.py            # Regime labels and their hysteresis bands.
+│                             # Result DTOs live beside the research code that
+│                             # produces them (e.g. PutBacktestResult in
+│                             # research/backtest/put_roll.py); api/schemas.py
+│                             # wraps them for the wire.
 │
 ├── ingestion/                # One adapter module per external source.
 │   │                         # Each adapter: fetch() -> raw frame, validates
@@ -135,14 +138,21 @@ src/tail_lab/
 │                              # read goes through this module — see
 │                              # docs/STANDARDS.md and docs/adr/0009.
 │
-├── transforms/                # bronze → silver validation gate;
-│   │                          # silver → gold mart builders.
-│   ├── validate.py            # Contract-driven validate-or-quarantine
-│   │                          # (docs/STANDARDS.md §Data contracts).
-│   └── marts/
-│       ├── sensitivity_leaderboard.py   # Gold mart: per-metric rankings.
-│       ├── candidate_puts.py            # Gold mart: OOM-put candidates.
-│       └── regime_panel.py              # Gold mart: regime classification.
+├── transforms/                # Pure DataFrame-in, DataFrame-out functions
+│   │                          # over bronze; none touches a LakeStore.
+│   ├── vix.py                 # VIX bronze->silver->gold frames, in memory.
+│   ├── vix_futures.py         # Same for the VIX futures term structure.
+│   ├── options_expiry.py      # Listing-cadence classification.
+│   ├── dividend_yield.py      # Bronze tiingo_eod -> the dividend yield q;
+│   │                          # research/dividends.py is its one reader.
+│   └── marts/                 # EMPTY (only __init__.py). No gold mart exists
+│                              # yet; see "The medallion lakehouse" below.
+│
+├── feedback/                  # Persistence peer of ingestion/transforms:
+│   └── store.py               # FeedbackStore, JSON blobs via lake/blob_store.py.
+├── memory/                    # Persistence peer of ingestion/transforms:
+│   └── store.py               # HypothesisMemory, the verdict memory
+│                              # (docs/adr/0015), JSON blobs via lake/.
 │
 ├── research/                  # Where "which metric backtests best" gets
 │   │                          # answered. The correctness-critical layer.
@@ -150,10 +160,8 @@ src/tail_lab/
 │   │   ├── downside_beta.py
 │   │   ├── co_skewness.py
 │   │   └── ...
-│   ├── pricing/                 # Pluggable option-pricing interface.
-│   │   ├── interface.py         # OptionPricer protocol.
-│   │   ├── black_scholes.py     # v1 implementation: BS + vol-surface proxy.
-│   │   └── real_quotes.py       # Future: real historical quotes (docs/adr/0004).
+│   ├── option_pricer.py         # OptionPricer (an ABC) + BlackScholesPricer,
+│   │                            # one module, not a package (docs/adr/0004).
 │   ├── surface/                 # The Surface: the strike ladder and the tail
 │   │   │                        # behind it (docs/adr/0021, docs/adr/0026).
 │   │   ├── hill.py              # Tail index from realised moves.
@@ -161,21 +169,37 @@ src/tail_lab/
 │   │   ├── returns.py           # Which return basis a tail fit may use.
 │   │   └── paretan.py           # Paretan relative pricing. NOT an OptionPricer.
 │   └── backtest/
-│       ├── engine.py            # Simulation clock; reads ONLY via lake/asof.py.
-│       ├── compare.py           # Cross-metric backtest comparison.
+│       ├── put_roll.py          # The put-roll engine (run_put_roll) and its
+│       │                        # as-of price loaders.
+│       ├── metric_screen.py     # The Bake-off: cross-metric comparison.
 │       ├── walk_forward.py      # Out-of-sample signal test: rank at t, buy at t (docs/adr/0033). Statistics + collection.
 │       ├── beyond_vol.py        # Fama-MacBeth test of fragility beyond trailing vol (docs/adr/0035). FROZEN; imports walk_forward.
 │       └── signal_test.py       # Top layer: walk_forward() + beyond_vol on the same periods; SignalTestResult (docs/adr/0033, 0035).
 │
 └── api/                       # FastAPI app. The ONLY layer the frontend talks to.
-    ├── main.py                 # Composition root: middleware, router includes.
-    ├── deps.py                  # Shared FastAPI dependencies (DuckDB session, etc.).
-    └── routes/
-        ├── leaderboard.py       # Sensitivity leaderboard endpoint(s).
-        ├── candidates.py        # OOM-put candidates endpoint(s).
-        ├── regimes.py           # Regime panel.
-        ├── events.py            # Event calendar + proximity flags.
-        └── backtests.py         # Backtest comparison endpoints.
+    │                          # TODAY it is flat: main.py, auth.py, memo.py,
+    │                          # schemas.py and eight *_routes.py modules
+    │                          # (putlab_routes.py holds 20 of 35 endpoints).
+    │                          # The shape below is ADR 0037's END STATE,
+    │                          # reached batch by batch; deps.py and routers/
+    │                          # do not exist yet.
+    ├── main.py                 # Composition root: lifespan, middleware,
+    │                           # exception handlers, router includes.
+    ├── deps.py                 # (ADR 0037) The shared dependencies: one
+    │                           # cached lake store, settings (read fresh),
+    │                           # get_now/NowDep + AsOfDep, AssetQuery.
+    ├── auth.py                 # The bearer-token policy and RequireToken.
+    ├── memo.py                 # RefreshingMemo, the one cache type.
+    ├── schemas.py              # Response models.
+    ├── ingest_routes.py        # Write/admin routes: not surfaces, so they
+    ├── feedback_routes.py      # stay flat. deribit_routes.py must keep its
+    ├── deribit_routes.py       # module name (docs/adr/0032's no-reader rule).
+    └── routers/                # (ADR 0037) One APIRouter per surface, named
+        ├── screen.py           # from docs/adr/0021's closed list:
+        ├── bake_off.py         # screen, bake_off, tape, regime, surface,
+        ├── tape.py             # marks, blotter, book, prior_art. ADR 0037
+        ├── ...                 # §4 says which endpoint goes where.
+        └── prior_art.py
 ```
 
 ### Module dependency direction — hard, machine-checked rule
@@ -210,7 +234,7 @@ flowchart LR
 Rules, precisely. **Distinguish two different arrows:**
 
 - **Data *flows* `sources → ingestion → lake (bronze) → transforms (silver/gold) → research → api → dashboard`.** That is the pipeline order — how bytes move.
-- **Import *dependencies* point the other way — downward, toward the foundation.** The layer stack, highest to lowest, is `api > research > (ingestion, transforms) > lake > contracts`. A layer may import the layers **below** it; never one above. `ingestion` and `transforms` are **peers** (neither imports the other). Concretely: `lake` imports only `contracts`; an ingestion adapter imports `lake` (to persist what it fetched) and `contracts`; `research`/`api` sit on top. Skip-level imports downward are fine (e.g. `api` reading `lake` for a pass-through endpoint).
+- **Import *dependencies* point the other way — downward, toward the foundation.** The layer stack, highest to lowest, is `api > research > (ingestion, transforms, feedback, memory) > lake > contracts`. A layer may import the layers **below** it; never one above. `ingestion` and `transforms` are **peers** (neither imports the other). Concretely: `lake` imports only `contracts`; an ingestion adapter imports `lake` (to persist what it fetched) and `contracts`; `research`/`api` sit on top. Skip-level imports downward are fine (e.g. `api` reading `lake` for a pass-through endpoint).
 
 - **`contracts/` imports nothing else in `tail_lab`.** It is the leaf every other layer depends on.
 - **`lake/` is the foundation above `contracts/`.** It imports nothing internal except `contracts/`. It must never import `ingestion`, `transforms`, `research`, or `api` — the storage layer knows nothing about who fills it or reads it.
@@ -223,15 +247,15 @@ Rules, precisely. **Distinguish two different arrows:**
 
 | New thing | Goes in |
 |---|---|
-| New data source | `ingestion/<source>.py` (adapter) + a schema in `contracts/datasets.py`. If the source needs an API key or account, add the setup step to `HUMAN_TODO.md`, not code that assumes it exists. |
+| New data source | `ingestion/<source>.py` (adapter) + a schema in `contracts/<dataset>.py`. If the source needs an API key or account, add the setup step to `HUMAN_TODO.md`, not code that assumes it exists. |
 | New sensitivity metric | `research/metrics/<metric>.py`, registered with the backtest comparison; a test pinning a synthetic case with a known answer (`docs/STANDARDS.md`). |
-| New gold mart | `transforms/marts/<mart>.py` + a DTO in `contracts/metrics.py` (or `datasets.py`) describing its output shape. |
+| New gold mart | None exists yet, and the first one needs its own ADR (`docs/adr/0037` §Rejected). It would go in `transforms/marts/<mart>.py`, with a `contracts/` module describing its output shape. |
 | New Put Lab panel | A component in `frontend/src/components/putlab/` taking data as props, composed by a view in `views/`, styled with `.pl-*` classes in `putlab.css`. Its response type is mirrored by hand into `frontend/src/api/client.ts`, and its read is added to `PutLab.tsx` as a `useCachedResource` keyed on only its real deps. A spec in `frontend/e2e/`, with fixtures. |
-| New option-pricing implementation | `research/pricing/<name>.py` implementing the `OptionPricer` protocol in `research/pricing/interface.py`. Never change the interface's shape without an ADR (`docs/adr/0004`). |
+| New option-pricing implementation | A subclass of the `OptionPricer` ABC in `research/option_pricer.py`. Never change the interface's shape without an ADR (`docs/adr/0004`). |
 | New implied-vol surface analytic (forwards, smiles, no-arbitrage checks) | `research/vol_surface/` -- coordinates are log-forward moneyness `k = ln(K/F)` and total variance `w` (`docs/adr/0036`); a fit is never a certificate, so every diagnostic is evaluated on the observed range. |
 | New tail/strike-ladder analytic | `research/surface/<name>.py`. This package deliberately does **not** implement `OptionPricer`: it prices relative to an anchor and has no sigma, rate or clock (`docs/adr/0026`). |
 | New backtest strategy/screen | `research/backtest/` — must read exclusively through `lake/asof.py`; a test that tries to leak future data must fail (`docs/adr/0009`). |
-| New API endpoint | A module in `api/routes/`, mounted in `api/main.py`. Thin: validate, call into `research`/`transforms`/`lake`, return a `contracts/` DTO. |
+| New API endpoint | **Today:** the area's `api/*_routes.py` module, getting the store from `putlab_routes.get_lake_store` (never a new provider, and never a fresh store per request) and any cache as a bounded `RefreshingMemo` (`max_entries` set), never a new dict. **Once `docs/adr/0037`'s batches land:** inputs through `api/deps.py` dependencies (from batch 1), the router for its surface under `api/routers/` (from batch 5, §4), one call into `research/`, `code_sha` stamps kept as they are, log. |
 | New env var / secret | Declared once, in the backend's settings module (mirrors `paper_app`'s `Settings` pattern). Never read `os.environ` elsewhere. If it's a credential, it's a `HUMAN_TODO.md` item, not something the agent provisions. |
 | New shared cross-layer type | `contracts/` — never duplicate a shape between `research` and `api`. |
 
@@ -288,8 +312,13 @@ backend and skips itself unless `PLAYWRIGHT_LIVE=1`.
   data as it was known."
 - **Gold — research-ready marts.** Derived, denormalized views built by
   `transforms/marts/` for a specific consumer: the sensitivity leaderboard,
-  the OOM-put candidate list, the regime panel. `api/` reads gold (or, for
-  simple cases, silver) — never bronze.
+  the OOM-put candidate list, the regime panel.
+- **What runs today is bronze-only.** No silver or gold table is written:
+  `transforms/marts/` is empty, and nothing outside `lake/store.py` calls its
+  silver or gold methods. `research/` reads bronze as of a date, and `api/`
+  computes each answer on the request, memoising the slow ones, which is why
+  the API carries caches at all. Silver and gold are future work, and building them
+  needs its own ADR (`docs/adr/0037` §Rejected).
 - **Engine:** DuckDB, embedded, reading Delta tables directly on object
   storage via its `delta` extension (`delta_scan()`) — no separate database
   server to run or deploy, and no versioning service between the app and
