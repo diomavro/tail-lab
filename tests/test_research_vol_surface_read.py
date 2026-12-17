@@ -26,6 +26,7 @@ from tail_lab.research.backtest.marks import MIN_OPEN_INTEREST
 from tail_lab.research.option_pricer import DAYS_PER_YEAR, BlackScholesPricer
 from tail_lab.research.vol_surface import read, svi
 from tail_lab.transforms.dividend_yield import build_dividend_yields
+from tests.test_research_surface_reads import _COUNTED, _CountingStore
 
 SESSION = dt.date(2026, 11, 4)
 EXPIRY = dt.date(2027, 1, 15)
@@ -422,3 +423,30 @@ def test_the_log_fields_are_the_routes_line(tmp_path: Path) -> None:
         ("snapshots", ";".join(run.snapshot_ids)),
     ]
     assert len(run.snapshot_ids) == 3
+
+
+#: (open, add_actions, partition, projected read) per call, cold then warm,
+#: keyed by the datasets in the lake. Measured equal on 0c690d5's
+#: ``read_vol_surface``, which read the same partitions through
+#: ``read_bronze_as_of`` and cited none: citing them costs no lake call.
+_COSTS = {
+    ALL: [(3, 3, 2, 1), (0, 0, 0, 0)],
+    ("puts", "calls"): [(3, 3, 2, 0), (1, 1, 0, 0)],
+    ("puts", "tiingo"): [(3, 3, 1, 1), (1, 1, 0, 0)],
+    (): [(3, 3, 0, 0), (3, 3, 0, 0)],
+}
+
+
+@pytest.mark.usefixtures("_fresh_dividends")
+@pytest.mark.parametrize("datasets", list(_COSTS))
+def test_citing_the_reads_costs_no_extra_lake_call(
+    tmp_path: Path, datasets: tuple[str, ...]
+) -> None:
+    store = _CountingStore(tmp_path)
+    _seed(store, SESSION, datasets, 1.0)
+    costs = []
+    for _ in range(2):
+        store.calls.clear()
+        read.read_vol_surface(store, "spy", SESSION)
+        costs.append(tuple(store.calls[k] for k in _COUNTED))
+    assert costs == _COSTS[datasets]
