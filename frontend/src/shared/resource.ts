@@ -290,6 +290,9 @@ export type ActionState<P, T> =
   | { status: 'absent'; params: P; httpStatus: number; message: string }
   | { status: 'error'; params: P; httpStatus: number | null; message: string }
 
+/** An action state a run settled into: anything but idle or loading. */
+export type Settled<P, T> = Exclude<ActionState<P, T>, { status: 'idle' } | { status: 'loading' }>
+
 export interface ActionSpec<P, T> {
   perform: (params: P, signal: AbortSignal) => Promise<T>
   absentOn?: readonly number[]
@@ -333,18 +336,27 @@ export class ActionHandle<P, T> {
 
   readonly snapshot = (): ActionState<P, T> => this.#state
 
-  readonly run = (params: P): void => {
+  /** Starts a run. The promise resolves, never rejects, once it settles: to
+   *  the state it settled into, or to null when a newer run superseded it, so
+   *  a caller can chain a next step on a run that is still the current one
+   *  (the Portfolio backtests the basket its screen picked). */
+  readonly run = (params: P): Promise<Settled<P, T> | null> => {
     this.#controller?.abort()
     const controller = new AbortController()
     this.#controller = controller
     this.#set({ status: 'loading', params })
-    void settle(() => this.#spec.perform(params, controller.signal)).then(
+    return settle(() => this.#spec.perform(params, controller.signal)).then(
       (data) => {
-        if (this.#controller === controller) this.#set({ status: 'ready', params, data })
+        if (this.#controller !== controller) return null // superseded by a newer run
+        const state = { status: 'ready', params, data } as const
+        this.#set(state)
+        return state
       },
       (err: unknown) => {
-        if (this.#controller !== controller) return // superseded by a newer run
-        this.#set({ ...failure(err, this.#spec.absentOn ?? [404]), params })
+        if (this.#controller !== controller) return null
+        const state = { ...failure(err, this.#spec.absentOn ?? [404]), params }
+        this.#set(state)
+        return state
       },
     )
   }
