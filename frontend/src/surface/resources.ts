@@ -35,14 +35,25 @@ export const smiles = defineResource<SmileParams, VolSurfaceResponse>({
   cap: 50,
 })
 
-/** What the view may show of `read` while the controls key `key`. Through the
- *  debounce after a control change the read still holds the previous key's
- *  state. A failure made for another key (the previous name's 404 or error)
- *  shows as loading, never under the new name, which the view's own words
- *  would put on it. A payload held through the debounce is shown as it is: it
- *  carries its own name and anchor, and the view prints those. */
-export function shownFor<T>(read: ReadState<T>, key: string): ReadState<T> {
+/* What the view may show of a read while the controls key `key`. Through the
+ * debounce after a control change a read still holds the previous key's
+ * state; a state the view would show under the wrong name shows as loading
+ * instead. The two reads differ only in what their payload says about itself. */
+
+/** The Surface. A failure made for another key (the previous name's 404 or
+ *  error) shows as loading: the view words it with the rail's name. A payload
+ *  made for another key is shown as it is, because it labels itself: the
+ *  view's head note prints the payload's own name, expiry and anchor. */
+export function shownSurface<T>(read: ReadState<T>, key: string): ReadState<T> {
   return (read.status === 'absent' || read.status === 'error') && read.key !== key ? { status: 'loading', key } : read
+}
+
+/** The Smile. Every settled state made for another key shows as loading, a
+ *  payload included: the Smile section prints no name (not the payload's
+ *  symbol, not in a refusal), so another name's smiles or refusal would read
+ *  as the rail's name's. */
+export function shownSmile<T>(read: ReadState<T>, key: string): ReadState<T> {
+  return read.status !== 'loading' && read.key !== key ? { status: 'loading', key } : read
 }
 
 /** The Surface read the dateline and the masthead may print at `params`: a

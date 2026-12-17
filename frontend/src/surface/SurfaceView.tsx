@@ -32,7 +32,7 @@ import {
   strikeAxis,
   survivalAt,
 } from './reading'
-import { shownFor, smiles, surfaceSession } from './resources'
+import { shownSmile, shownSurface, smiles, surfaceSession } from './resources'
 import { SmileSection } from './SmileSection'
 
 /* The Surface: the market's implied tail index beside the realised one.
@@ -569,10 +569,11 @@ export function SurfaceView({
   controls: PutLabControls
   narrow: boolean
 }) {
-  // Only the controls' own key may be worded with the rail's name: the
-  // previous name's failure shows as loading until this one's read settles.
-  const surface = shownFor(read, surfaceSession.key(controls))
-  const smile = shownFor(smileRead, smiles.key(controls))
+  // Only the controls' own key may be shown under the rail's name: the
+  // previous key's failure, and the previous name's smiles, show as loading
+  // until this key's read settles (resources.ts says why the two differ).
+  const surface = shownSurface(read, surfaceSession.key(controls))
+  const smile = shownSmile(smileRead, smiles.key(controls))
   const head = (
     <div>
       <h2 className="pl-view-title">Surface</h2>

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { SurfaceResponse, VolSurfaceResponse } from '../api/surface'
 import type { Clock, ReadState } from '../shared/resource'
-import { sessionShown, shownFor, smiles, surfaceSession, type SurfaceParams } from './resources'
+import { sessionShown, shownSmile, shownSurface, smiles, surfaceSession, type SurfaceParams } from './resources'
 
 /* The Surface tab's two reads, driven through the real fetchers with a fake
  * `fetch` (docs/adr/0038 batch 5), and what the dateline may print of one. */
@@ -185,33 +185,52 @@ describe('sessionShown', () => {
   })
 })
 
-describe('shownFor', () => {
+describe('shownSurface', () => {
   const qqq = surfaceSession.key({ ...SPY, asset: 'qqq' })
   const tsla = surfaceSession.key({ ...SPY, asset: 'tsla' })
 
   test("the previous name's 404 or error is never worded under the new name: it shows as loading", () => {
     const absent: ReadState<SurfaceResponse> = { status: 'absent', key: qqq, httpStatus: 404, message: 'x' }
-    expect(shownFor(absent, tsla)).toEqual({ status: 'loading', key: tsla })
+    expect(shownSurface(absent, tsla)).toEqual({ status: 'loading', key: tsla })
     const failed: ReadState<SurfaceResponse> = { status: 'error', key: qqq, httpStatus: 503, message: 'no chain for qqq' }
-    expect(shownFor(failed, tsla)).toEqual({ status: 'loading', key: tsla })
-    // The Smile's key is the name alone; the rule is the same.
-    expect(shownFor({ status: 'absent', key: 'qqq', httpStatus: 404, message: 'x' }, 'tsla')).toEqual({
-      status: 'loading',
-      key: 'tsla',
-    })
+    expect(shownSurface(failed, tsla)).toEqual({ status: 'loading', key: tsla })
   })
 
   test("this key's own failure is shown as it is", () => {
     const absent: ReadState<SurfaceResponse> = { status: 'absent', key: tsla, httpStatus: 404, message: 'x' }
-    expect(shownFor(absent, tsla)).toBe(absent)
+    expect(shownSurface(absent, tsla)).toBe(absent)
     const failed: ReadState<SurfaceResponse> = { status: 'error', key: tsla, httpStatus: 503, message: 'y' }
-    expect(shownFor(failed, tsla)).toBe(failed)
+    expect(shownSurface(failed, tsla)).toBe(failed)
   })
 
-  test('a payload held through the debounce, and a loading state, pass through unchanged', () => {
+  test('a payload held through the debounce labels itself, so it passes through, as does a loading state', () => {
     const held: ReadState<SurfaceResponse> = { status: 'ready', key: qqq, data: session('qqq', 5), stale: true }
-    expect(shownFor(held, tsla)).toBe(held)
+    expect(shownSurface(held, tsla)).toBe(held)
     const loading: ReadState<SurfaceResponse> = { status: 'loading', key: qqq }
-    expect(shownFor(loading, tsla)).toBe(loading)
+    expect(shownSurface(loading, tsla)).toBe(loading)
+  })
+})
+
+describe('shownSmile', () => {
+  test("another name's smiles, refusal or failure never show under the rail's name: the section prints no name", () => {
+    const held: ReadState<VolSurfaceResponse> = { status: 'ready', key: 'tsla', data: SMILE, stale: true }
+    expect(shownSmile(held, 'spy')).toEqual({ status: 'loading', key: 'spy' })
+    expect(shownSmile({ status: 'absent', key: 'qqq', httpStatus: 404, message: 'x' }, 'spy')).toEqual({
+      status: 'loading',
+      key: 'spy',
+    })
+    expect(shownSmile({ status: 'error', key: 'qqq', httpStatus: 503, message: 'x' }, 'spy')).toEqual({
+      status: 'loading',
+      key: 'spy',
+    })
+  })
+
+  test("this name's own states are shown as they are", () => {
+    const ready: ReadState<VolSurfaceResponse> = { status: 'ready', key: 'spy', data: SMILE, stale: false }
+    expect(shownSmile(ready, 'spy')).toBe(ready)
+    const absent: ReadState<VolSurfaceResponse> = { status: 'absent', key: 'spy', httpStatus: 404, message: 'x' }
+    expect(shownSmile(absent, 'spy')).toBe(absent)
+    const loading: ReadState<VolSurfaceResponse> = { status: 'loading', key: 'qqq' }
+    expect(shownSmile(loading, 'spy')).toBe(loading)
   })
 })

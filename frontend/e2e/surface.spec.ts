@@ -318,16 +318,44 @@ for (const [status, failed, misread] of [
   })
 }
 
-test("the previous name's failed Smile is never shown under the next name's Surface", async ({ page }) => {
-  // SPY's Surface is read (and kept) on opening the tab, while its Smile is
-  // held open; QQQ's Smile fails. Back on SPY the Surface is a cache hit, so
-  // it renders at once, while for one debounce the Smile's read still holds
-  // QQQ's failure.
-  await page.route(
-    (url) => url.pathname === '/api/putlab/vol-surface' && url.searchParams.get('symbol') === 'qqq',
-    (route) =>
-      route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'no chain for qqq' }) }),
-  )
+for (const [status, failed, misread] of [
+  [503, 'Could not read the smiles: no chain for qqq', 'no chain for qqq'],
+  [404, 'No option chain is known for this name yet', 'No option chain is known'],
+] as const) {
+  test(`the previous name's ${status} Smile is never shown under the next name's Surface`, async ({ page }) => {
+    // SPY's Surface is read (and kept) on opening the tab, while its Smile is
+    // held open; QQQ's Smile fails. Back on SPY the Surface is a cache hit, so
+    // it renders at once, while for one debounce the Smile's read still holds
+    // QQQ's failure.
+    await page.route(
+      (url) => url.pathname === '/api/putlab/vol-surface' && url.searchParams.get('symbol') === 'qqq',
+      (route) =>
+        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ detail: 'no chain for qqq' }) }),
+    )
+    await page.route(
+      (url) => url.pathname === '/api/putlab/vol-surface' && url.searchParams.get('symbol') === 'spy',
+      () => {},
+    )
+    await page.getByRole('tab', { name: 'Surface' }).click()
+    const smile = openPanel(page).getByRole('region', { name: 'Smile' })
+    await expect(figures(page)).toContainText('Implied α3.00')
+    const rail = page.getByRole('complementary', { name: 'Position controls' })
+    await rail.locator('.pl-list-row', { hasText: 'QQQ' }).click()
+    await expect(smile).toContainText(failed)
+    await rail.locator('.pl-list-row', { hasText: 'SPY' }).click()
+    await expect(openPanel(page)).toContainText('SPY, 30 days')
+    // Read once, inside the debounce, for the reason above.
+    const text = (await smile.textContent()) ?? ''
+    expect(text).not.toContain(misread)
+    expect(text).toContain('Reading the smiles')
+  })
+}
+
+test("the previous name's smiles are never shown under the next name's Surface", async ({ page }) => {
+  // The Smile section prints no name, so another name's ready smiles (here
+  // TSLA's refusal) would read as SPY's. SPY's Smile is held open; TSLA's is
+  // the mock's refusal. Back on SPY the Surface is a cache hit and renders at
+  // once, while for one debounce the Smile's read still holds TSLA's answer.
   await page.route(
     (url) => url.pathname === '/api/putlab/vol-surface' && url.searchParams.get('symbol') === 'spy',
     () => {},
@@ -336,12 +364,12 @@ test("the previous name's failed Smile is never shown under the next name's Surf
   const smile = openPanel(page).getByRole('region', { name: 'Smile' })
   await expect(figures(page)).toContainText('Implied α3.00')
   const rail = page.getByRole('complementary', { name: 'Position controls' })
-  await rail.locator('.pl-list-row', { hasText: 'QQQ' }).click()
-  await expect(smile).toContainText('Could not read the smiles: no chain for qqq')
+  await rail.locator('.pl-list-row', { hasText: 'TSLA' }).click()
+  await expect(smile.getByTestId('smile-refusal')).toContainText('REFUSED')
   await rail.locator('.pl-list-row', { hasText: 'SPY' }).click()
   await expect(openPanel(page)).toContainText('SPY, 30 days')
   // Read once, inside the debounce, for the reason above.
   const text = (await smile.textContent()) ?? ''
-  expect(text).not.toContain('no chain for qqq')
+  expect(text).not.toContain('REFUSED')
   expect(text).toContain('Reading the smiles')
 })
