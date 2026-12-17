@@ -2904,18 +2904,33 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       daily warm takes the same `get_now`. `_resolve_as_of` is gone.
 - [ ] **Pin the point-in-time reads inside the bake-off and the signal test
       (2026-12-17, ADR 0037 batch 4 review).**
-      `tests/test_api_putlab.py::test_every_route_reads_the_date_it_was_asked_for_or_the_clocks`
+      `tests/test_api_putlab.py::test_every_route_reads_exactly_the_date_it_resolved_no_later_no_earlier`
       pins the date every `putlab_routes` read resolves and hands to its
       compute. It does not pin what the research function reads with that
-      date. Review found that 8 mutants survive there: a `dt.date.max` read
-      inside `research/backtest/metric_screen.py:compare_metric_screens`, and
-      inside `research/backtest/walk_forward.py`'s per-name loads. The cause
-      is the test's fixtures. They give `/metric-screen` and `/signal-test`
-      the same body at both partitions apart from the echoed date.
+      date. Review replaced each read below with a `dt.date.max` read, one
+      at a time, and all 11 survive (15 lines, counting the pass-throughs).
+      Only the snapshot-id reads are caught.
+      - `research/backtest/metric_screen.py`:
+        - `_score_name`: the name's price series and its dividend lookup.
+        - `compare_metric_screens`: the regime timeline, the VIX close and
+          the benchmark's price series.
+      - `research/backtest/walk_forward.py`:
+        - `_load_names`: each name's price series and its dividend lookup.
+        - `_make_calendar`: the VIX timeline, the VIX close and the SPY
+          benchmark series.
+        - `collect_periods`: the SPY dividend lookup.
+
+      The cause is the test's fixtures. They give `/metric-screen` and
+      `/signal-test` the same body at both partitions apart from the echoed
+      date.
       **Fix:** this is research-layer work. Add a future-partition test to
       each function's own test module, with a later partition that changes
-      its answer. `walk_forward.py` is pinned by ADR 0035's AST digest, so
-      that test must not move any helper in the frozen closure.
+      its answer. None of `_load_names`, `_make_calendar` or
+      `collect_periods` is in ADR 0035's frozen closure: the AST digest in
+      `tests/test_research_backtest_beyond_vol.py` covers only the 17 names
+      `beyond_vol` imports from `walk_forward` and what they reach. Keep it
+      that way: a test there must not move a helper into or out of that
+      closure.
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from
       `metric_screen`, and `_returns` from `ranking`. Make them public.

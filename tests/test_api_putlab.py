@@ -2934,13 +2934,26 @@ def _seed_as_of_day(store: DeltaLakeStore, day: dt.date, *, n: int, expiry_gap_d
     )
 
 
+#: Routes where reading no data is not the same as an empty lake: accuracy
+#: degrades each input on its own, so one read before the pinned partition
+#: leaves the others intact. Its truth must show every input found: the
+#: replication, the benchmarks and the price scan.
+_MEASURED_ON_THE_PINNED_DATE: dict[str, tuple[str, ...]] = {
+    "/api/putlab/accuracy": (
+        '"applicability":"direct","reference":"PPUT"',
+        '"benchmarks":[{"index_symbol":"PPUT"',
+        '"data_quality_flags":0,"data_quality_note":"clean across 300 bars"',
+    ),
+}
+
+
 #: A snapshot id ends in a content hash of the Delta log, which differs
 #: between two lakes holding the same rows; the date before it does not.
 _SNAPSHOT_HASH = re.compile(r"(@\d{4}-\d{2}-\d{2})#[0-9a-f]+")
 
 
 @pytest.mark.parametrize(("method", "path", "params"), _AS_OF_ROUTES, ids=lambda v: str(v))
-def test_every_route_reads_the_date_it_was_asked_for_or_the_clocks(
+def test_every_route_reads_exactly_the_date_it_resolved_no_later_no_earlier(
     tmp_path: Path,
     clock_at: Callable[[dt.date], None],
     method: str,
@@ -2949,13 +2962,18 @@ def test_every_route_reads_the_date_it_was_asked_for_or_the_clocks(
 ) -> None:
     """ADR 0037 Decision 1: the test fails when the resolution is broken.
 
-    What it pins: the date each route resolves, and the date it hands to its
-    compute (the ``_compute_*`` behind a memo, the accuracy's shared
-    replication). Partitions sit on both sides of the pinned clock, the real
-    wall clock on the later one. The truth is the same request served by a
-    lake holding only the earlier partition; an omitted as_of and an explicit
-    as_of of the pinned date must both equal it, and the later date's answer
-    must differ.
+    What it pins: the date each route resolves, and that the date it hands to
+    its compute (the ``_compute_*`` behind a memo, the accuracy's shared
+    replication) is that date, neither later nor earlier. One partition sits
+    on the pinned date, another on the next day (the real wall clock). The
+    truth is the same request served by a lake holding only the pinned
+    date's partition: an omitted as_of and an explicit as_of of the pinned
+    date must both equal it, which catches a later read; the next day's
+    answer must differ from it; and it must differ from an empty lake's, which
+    catches an earlier read, since the truth lake's code is mutated alike and
+    finds nothing before the pinned date. Accuracy degrades each input on its
+    own, so for it the truth must also show the replication measured
+    (``_MEASURED_ON_THE_PINNED_DATE``).
 
     What it does not pin: point-in-time reads inside the research functions.
     For ``/metric-screen`` and ``/signal-test`` these fixtures give the same
@@ -2967,7 +2985,9 @@ def test_every_route_reads_the_date_it_was_asked_for_or_the_clocks(
     # One day before: a read one day past the date it was given already
     # lands on the later partition.
     pinned = later - dt.timedelta(days=1)
-    earlier = later - dt.timedelta(days=24)
+    # The earlier partition lands ON the pinned date, so a read before the
+    # date it was given finds nothing, in both lakes alike.
+    earlier = pinned
     truth_lake, both_lake = DeltaLakeStore(tmp_path / "truth"), DeltaLakeStore(tmp_path / "both")
     # Monthly listings in the earlier expiry snapshot, weekly in the later,
     # so the cadence a date reads is visible too.
@@ -3000,3 +3020,8 @@ def test_every_route_reads_the_date_it_was_asked_for_or_the_clocks(
     assert read(both_lake, None) == truth  # omitted: the pinned clock's date
     assert read(both_lake, pinned) == truth  # asked for: that date, no later
     assert read(both_lake, later) != truth  # and the later partition shows
+    # The pinned date's partition shows: a read of an earlier date sees no data
+    # and would equal what an empty lake serves.
+    assert read(DeltaLakeStore(tmp_path / "empty"), pinned) != truth
+    for found in _MEASURED_ON_THE_PINNED_DATE.get(path, ()):
+        assert found in truth[1], found
