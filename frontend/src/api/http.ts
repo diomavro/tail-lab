@@ -50,7 +50,10 @@ async function errorBody(resp: Response): Promise<unknown> {
 }
 
 async function send<T>(method: 'GET' | 'POST', path: string, init: RequestInit, query?: URLSearchParams): Promise<T> {
-  const url = query && query.size > 0 ? `${path}?${query}` : path
+  // Not `query.size`: it needs Chrome 113 / Safari 17, newer than Vite's
+  // default build target, and where it is undefined the query is dropped.
+  const qs = query?.toString() ?? ''
+  const url = qs ? `${path}?${qs}` : path
   const resp = await fetch(url, { ...init, method })
   if (!resp.ok) {
     const detail = detailOf(await errorBody(resp))
