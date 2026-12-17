@@ -1,13 +1,12 @@
 // Typed API client mirroring the backend's pydantic response models
 // (src/tail_lab/api/schemas.py). Keep these in sync by hand.
 
-export interface VixStretchResponse {
-  date: string
-  close: number
-  rolling_mean_20d: number
-  rolling_std_20d: number
-  z_score: number
-}
+// The regime router's types live in api/regime.ts (docs/adr/0038 batch 6):
+// the bake-off types below use RegimeLabel, and the files that still import
+// them from here (components/, e2e/fixtures) read them through this re-export
+// until batch 3 moves every importer.
+import type { RegimeLabel } from './regime'
+export type { RegimeLabel, RegimeSegment, RegimeTimelineView, VixStretchResponse } from './regime'
 
 export type FeedbackKind = 'big_picture' | 'issue'
 
@@ -24,14 +23,6 @@ export interface FeedbackRecord {
 // every fetcher there, so there is one class and `instanceof` holds everywhere.
 import { ApiError } from './http'
 export { ApiError }
-
-export async function fetchVixStretch(signal?: AbortSignal): Promise<VixStretchResponse> {
-  const resp = await fetch('/api/vix/stretch', { signal })
-  if (!resp.ok) {
-    throw new ApiError(`GET /api/vix/stretch failed: ${resp.status}`, resp.status)
-  }
-  return (await resp.json()) as VixStretchResponse
-}
 
 // ---------------------------------------------------------------------------
 // Put Lab (src/tail_lab/api/putlab_routes.py, .../research/backtest/put_roll.py,
@@ -1022,32 +1013,6 @@ export async function fetchDataQuality(asset: string, signal?: AbortSignal): Pro
     throw new ApiError(`GET /api/putlab/data-quality failed: ${resp.status}`, resp.status)
   }
   return (await resp.json()) as DataQualityResponse
-}
-
-// --- Regime panel (research/regimes/timeline.py) ---
-
-export type RegimeLabel = 'calm' | 'elevated' | 'crisis'
-
-export interface RegimeSegment {
-  regime: RegimeLabel
-  start: string
-  end: string
-  n_days: number
-}
-
-export interface RegimeTimelineView {
-  as_of: string
-  current: RegimeLabel
-  segments: RegimeSegment[]
-  day_counts: Record<string, number>
-}
-
-export async function fetchRegimes(signal?: AbortSignal): Promise<RegimeTimelineView> {
-  const resp = await fetch('/api/putlab/regimes', { signal })
-  if (!resp.ok) {
-    throw new ApiError(`GET /api/putlab/regimes failed: ${resp.status}`, resp.status)
-  }
-  return (await resp.json()) as RegimeTimelineView
 }
 
 // --- Data coverage per name (api/coverage_routes.py) ---

@@ -258,7 +258,8 @@ test.describe('the market-wide reads say when they fail (B1)', () => {
     await page.goto('/')
     await openTab(page, 'Regime')
     await expect(openPanel(page).getByRole('alert')).toHaveText(
-      'The regime timeline could not be read: GET /api/putlab/regimes failed: 500. Reload the page to try again.',
+      // The server's own reason (the mock's detail), since batch 6 put the read on api/http.ts.
+      'The regime timeline could not be read: boom. Reload the page to try again.',
     )
     await expect(openPanel(page)).not.toContainText('Loading the regime timeline')
     // The dateline leaves out what it could not read; the VIX it did read stays.
@@ -272,7 +273,7 @@ test.describe('the market-wide reads say when they fail (B1)', () => {
     await page.goto('/')
     await openTab(page, 'Regime')
     await expect(openPanel(page).getByRole('alert')).toHaveText(
-      'The regime timeline could not be read: GET /api/putlab/regimes failed: 404. Reload the page to try again.',
+      'The regime timeline could not be read: no data. Reload the page to try again.',
     )
   })
 

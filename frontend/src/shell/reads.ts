@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { fetchRegimes, fetchVixStretch, type RegimeTimelineView, type VixStretchResponse } from '../api/regime'
 import {
   fetchAccuracy,
   fetchCadence,
@@ -6,22 +7,18 @@ import {
   fetchSignalTest,
   fetchPutBacktest,
   fetchPutLabLeaderboard,
-  fetchRegimes,
   fetchRegimeVerdict,
   fetchSweep,
   fetchUniverse,
-  fetchVixStretch,
   type AccuracyResponse,
   type CadenceResponse,
   type DataQualityResponse,
   type SignalTestResult,
   type PutBacktestResponse,
   type PutLabLeaderboardResponse,
-  type RegimeTimelineView,
   type RegimeVerdictResponse,
   type SweepResponse,
   type UniverseMember,
-  type VixStretchResponse,
 } from '../api/client'
 import type { SurfaceResponse, VolSurfaceResponse } from '../api/surface'
 import { ApiError } from '../api/http'
