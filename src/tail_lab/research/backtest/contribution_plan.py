@@ -32,8 +32,11 @@ level and bronze OHLCV is split-adjusted only, so neither is offered.
 **What it reads** (:func:`compute_book_plan`), each as of one date: the
 ``cboe_strategy`` partition, ``rates`` (one read, shared by the T-bill
 comparator and the conservative leg) and SPY's ``tiingo_eod`` rows. The
-:class:`BookPlanRun` cites them as :class:`~hedge_overlay.HedgeOverlayRun`
-does: each by its own read's id, never by a second lookup after the reads.
+:class:`BookPlanRun` cites the Cboe and rates partitions by the id their
+own reads resolved -- the plan reads rates whatever its leg, so unlike the
+overlay's fallback it never looks a rates id up -- and ``tiingo_eod`` by
+the id ``index_history``'s rows are memoised under (with the same
+``dividends._read`` caveat as :mod:`~hedge_overlay`).
 """
 
 from __future__ import annotations

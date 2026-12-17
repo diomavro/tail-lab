@@ -241,10 +241,11 @@ def test_each_call_answers_from_the_dates_own_frames(tmp_path: Path) -> None:
 
 
 def test_the_fixture_tells_every_partition_and_series_apart() -> None:
-    """Each partition's frames differ from every other's, and no two Cboe
-    series, quarters' dividends or dates' bill rates and VIX closes are the
-    same: a read of the wrong partition, the wrong series or a stale date
-    shows in the answer."""
+    """Each partition's frames differ from every other's; no two Cboe series
+    are the same; the quarterly dividend takes four values, repeating
+    yearly, so q moves within every year; and the bill rate and VIX close
+    change from date to date. A read of the wrong partition, the wrong
+    series or a stale date shows in the answer."""
     for name, frame in FRAMES.items():
         a, b, c = (frame(d) for d in (EARLY, DAY, NEXT))
         assert not a.equals(b.iloc[: len(a)]) and not b.equals(c.iloc[: len(b)]), name
@@ -322,6 +323,23 @@ def test_an_assumed_leg_reads_no_rates_and_cites_the_rates_known(tmp_path: Path)
     plan = _plan(store)
     assert plan.rates_snapshot_id == store.bronze_snapshot_id(RATES, DAY)
     assert {o.key: o.available for o in plan.plan.comparators}["bills"]
+
+
+def test_a_store_bug_citing_the_fallbacks_rates_fails_loudly(tmp_path: Path) -> None:
+    """The fallback's rates id is a lookup (``known_snapshot_id``). A
+    ``KeyError`` there is a store bug, not an absent partition: it must
+    propagate, never become a null citation beside a 200."""
+
+    class Broken(DeltaLakeStore):
+        def bronze_snapshot_id(self, dataset: str, as_of: dt.date) -> str:
+            if dataset == RATES:
+                raise KeyError("store bug")
+            return super().bronze_snapshot_id(dataset, as_of)
+
+    store = Broken(tmp_path)
+    _seed(store, DAY, (CBOE, RATES))
+    with pytest.raises(KeyError, match="store bug"):
+        _overlay(store)
 
 
 def test_tiingo_without_spy_is_cited_beside_an_assumed_leg(tmp_path: Path) -> None:

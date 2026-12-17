@@ -35,11 +35,13 @@ served as ``OverlayWindow.sizing``.
 **What it reads** (:func:`compute_hedge_overlay`), each as of one date: the
 ``cboe_strategy`` partition, SPY's ``tiingo_eod`` rows
 (``dividends.index_history``) and, only for a measured leg, ``rates``. The
-:class:`HedgeOverlayRun` cites the Cboe and rates partitions by the id their
-own reads resolved, and ``tiingo_eod`` by the id ``index_history``'s rows are
-memoised under -- never by a second lookup after the reads
-(``dividends._read`` itself resolves that id and its frame separately; see
-``AGENT_TODO.md``).
+:class:`HedgeOverlayRun` cites the Cboe partition by the id its read
+resolved, ``tiingo_eod`` by the id ``index_history``'s rows are memoised
+under (``dividends._read`` itself resolves that id and its frame
+separately; see ``AGENT_TODO.md``), and ``rates`` by the measured leg's own
+read. A fallback leg reads no rates, so there the rates id is a lookup of
+the partition known on the date (:func:`known_snapshot_id`), as the route
+has always cited it.
 """
 
 from __future__ import annotations
