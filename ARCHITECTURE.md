@@ -257,7 +257,7 @@ Rules, precisely. **Distinguish two different arrows:**
 | New data source | `ingestion/<source>.py` (adapter) + a schema in `contracts/<dataset>.py`. If the source needs an API key or account, add the setup step to `HUMAN_TODO.md`, not code that assumes it exists. |
 | New sensitivity metric | `research/metrics/<metric>.py`, registered with the backtest comparison; a test pinning a synthetic case with a known answer (`docs/STANDARDS.md`). |
 | New gold mart | None exists yet, and the first one needs its own ADR (`docs/adr/0037` §Rejected). It would go in `transforms/marts/<mart>.py`, with a `contracts/` module describing its output shape. |
-| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/`, `marks/`, `surface/` and `regime/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `shell/putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures, whose locators for tab content go through `openPanel(page)` (`e2e/panel.ts`). |
+| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/`, `marks/`, `surface/`, `regime/`, `pitch/` and `glossary/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `shell/putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures, whose locators for tab content go through `openPanel(page)` (`e2e/panel.ts`). |
 | New option-pricing implementation | A subclass of the `OptionPricer` ABC in `research/option_pricer.py`. Never change the interface's shape without an ADR (`docs/adr/0004`). |
 | New implied-vol surface analytic (forwards, smiles, no-arbitrage checks) | `research/vol_surface/` -- coordinates are log-forward moneyness `k = ln(K/F)` and total variance `w` (`docs/adr/0036`); a fit is never a certificate, so every diagnostic is evaluated on the observed range. |
 | New tail/strike-ladder analytic | `research/surface/<name>.py`. This package deliberately does **not** implement `OptionPricer`: it prices relative to an anchor and has no sigma, rate or clock (`docs/adr/0026`). |
@@ -301,14 +301,16 @@ folder once ADR 0038 has moved it (`src/book/`'s `OverlayView` for the Book,
 `src/marks/`'s `MarksView` for the Marks, `src/surface/`'s `SurfaceView` for
 the Surface, `src/regime/`'s `RegimeView` for the Regime, which has no read of
 its own: it shows the shell's market-wide timeline and VIX reads and its
-accuracy read),
+accuracy read; `src/pitch/`'s `PitchView` for the Pitch and `src/glossary/`'s
+`GlossaryView` for the Glossary, neither of which makes a read, their pure
+helpers in `pitch/words.ts` and `glossary/groups.ts`),
 else under `components/putlab/views/`, which the shell imports under the
 migration clause below (the Workspace's ranking strip
 sorts by fragility or by best return, `docs/adr/0028` 2026-10-11 amendment). `ParamRail` is the *only*
 control surface for the shared controls — do not add a second one (`docs/adr/
 0017`). It renders only the sections the open tab reads (`rail.ts`, `docs/adr/
-0028`); a tab that reads none has no rail. One tab is not an API read: the
-**Pitch** renders a committed study, `src/content/pitch_evidence.json`, written
+0028`); a tab that reads none has no rail. Two tabs make no API read: the
+**Glossary** renders `src/content/concepts.ts`, and the **Pitch** renders a committed study, `src/content/pitch_evidence.json`, written
 offline by `make pitch-evidence` from the lake, so its figures are bundled at
 build time and change only when that file is regenerated and committed
 (`docs/DATA_FLOW.md` §2). Panels not yet moved live mostly flat in
