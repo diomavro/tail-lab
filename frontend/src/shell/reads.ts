@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { fetchRegimes, fetchVixStretch, type RegimeTimelineView, type VixStretchResponse } from '../api/regime'
 import {
   fetchAccuracy,
   fetchCadence,
@@ -6,22 +7,18 @@ import {
   fetchSignalTest,
   fetchPutBacktest,
   fetchPutLabLeaderboard,
-  fetchRegimes,
   fetchRegimeVerdict,
   fetchSweep,
   fetchUniverse,
-  fetchVixStretch,
   type AccuracyResponse,
   type CadenceResponse,
   type DataQualityResponse,
   type SignalTestResult,
   type PutBacktestResponse,
   type PutLabLeaderboardResponse,
-  type RegimeTimelineView,
   type RegimeVerdictResponse,
   type SweepResponse,
   type UniverseMember,
-  type VixStretchResponse,
 } from '../api/client'
 import type { SurfaceResponse, VolSurfaceResponse } from '../api/surface'
 import { ApiError } from '../api/http'
@@ -37,6 +34,7 @@ import type { ResourceState } from '../shared/resourceState'
 import { useResource } from '../shared/useResource'
 import { smiles, surfaceSession } from '../surface/resources'
 import type { TabId } from './tabs'
+import { shownFor, type Keyed } from './keyedState'
 
 /* The shell's reads (docs/adr/0038 batch 2). They moved here out of the
  * shell's .tsx, which may import only types from api/ (rule 5). The keys, the
@@ -122,23 +120,25 @@ function cachePut<T>(cache: Map<string, T>, key: string, value: T): void {
 // A cached fetch: keyed on ONLY its real deps (encoded in `key`), served
 // synchronously from `cache` on a hit (no loading flash, no network), else
 // fetched (debounced), cached, and stored. `key === null` disables the fetch
-// entirely (used to gate off-tab). Re-runs only when `key` changes.
-function useCachedResource<T>(
+// entirely (used to gate off-tab). Re-runs only when `key` changes. Its state
+// carries the key it was made for (keyedState.ts); useCachedResource drops it.
+function useKeyedCachedResource<T>(
   cache: Map<string, T>,
   key: string | null,
   fetcher: (signal: AbortSignal) => Promise<T>,
   debounceMs: number,
-): ResourceState<T> {
-  const [state, setState] = useState<ResourceState<T>>(() => {
+): Keyed<T> {
+  const [held, setHeld] = useState<Keyed<T>>(() => {
     if (key !== null) {
       const cached = cache.get(key)
-      if (cached !== undefined) return { status: 'ready', data: cached }
+      if (cached !== undefined) return { key, state: { status: 'ready', data: cached } }
     }
-    return { status: 'loading' }
+    return { key, state: { status: 'loading' } }
   })
 
   useEffect(() => {
     if (key === null) return
+    const setState = (state: ResourceState<T>) => setHeld({ key, state })
     const cached = cache.get(key)
     if (cached !== undefined) {
       setState({ status: 'ready', data: cached }) // instant: no loading state, no network
@@ -170,7 +170,16 @@ function useCachedResource<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 
-  return state
+  return held
+}
+
+function useCachedResource<T>(
+  cache: Map<string, T>,
+  key: string | null,
+  fetcher: (signal: AbortSignal) => Promise<T>,
+  debounceMs: number,
+): ResourceState<T> {
+  return useKeyedCachedResource(cache, key, fetcher, debounceMs).state
 }
 
 // Warm the backtest+verdict caches for one OOM%/tenor combo (nothing else varies
@@ -211,6 +220,12 @@ export interface ShellReads {
   backtest: ResourceState<PutBacktestResponse>
   regimeVerdict: ResourceState<RegimeVerdictResponse>
   accuracy: ResourceState<AccuracyResponse>
+  /** The accuracy read as the Regime tab shows it: only for the controls
+   *  its key holds now (name, strike, tenor and years; shownFor), never the
+   *  previous key's answer or
+   *  failure during the debounce. The Workspace still takes `accuracy`, as it
+   *  did, until batch 11. */
+  regimeAccuracy: ResourceState<AccuracyResponse>
   sweep: ResourceState<SweepResponse>
   cadence: ResourceState<CadenceResponse>
   dataQuality: ResourceState<DataQualityResponse>
@@ -296,7 +311,7 @@ export function useShellReads(controls: PutLabControls, tab: TabId): ShellReads 
     (s) => fetchRegimeVerdict(btParams, s),
     DEBOUNCE_MS,
   )
-  const accuracy = useCachedResource(
+  const accuracyHeld = useKeyedCachedResource(
     ACCURACY_CACHE,
     accuracyKey,
     (s) =>
@@ -394,7 +409,8 @@ export function useShellReads(controls: PutLabControls, tab: TabId): ShellReads 
   return {
     backtest,
     regimeVerdict,
-    accuracy,
+    accuracy: accuracyHeld.state,
+    regimeAccuracy: shownFor(accuracyHeld, accuracyKey, ACCURACY_CACHE.get(accuracyKey)),
     sweep,
     cadence,
     dataQuality,

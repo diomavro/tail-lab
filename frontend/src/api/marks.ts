@@ -3,7 +3,7 @@
 // (api/marks_routes.py), whose model is research/quote_coverage.QuoteCoverage,
 // by hand.
 
-import type { RegimeLabel } from './client'
+import type { RegimeLabel } from './regime'
 import { getJson } from './http'
 
 // ---- Marks (GET /api/putlab/marks) -- mirrors research/quote_coverage.QuoteCoverage.

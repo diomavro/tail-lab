@@ -42,7 +42,7 @@ const BakeOffView = lazy(() => import('../components/putlab/views/BakeOffView').
 const GlossaryView = lazy(() => import('../components/putlab/views/GlossaryView').then((m) => ({ default: m.GlossaryView })))
 const PortfolioView = lazy(() => import('../components/putlab/views/PortfolioView').then((m) => ({ default: m.PortfolioView })))
 const MarksView = lazy(() => import('../marks/MarksView').then((m) => ({ default: m.MarksView })))
-const RegimeView = lazy(() => import('../components/putlab/views/RegimeView').then((m) => ({ default: m.RegimeView })))
+const RegimeView = lazy(() => import('../regime/RegimeView').then((m) => ({ default: m.RegimeView })))
 const OverlayView = lazy(() => import('../book/OverlayView').then((m) => ({ default: m.OverlayView })))
 const SurfaceView = lazy(() => import('../surface/SurfaceView').then((m) => ({ default: m.SurfaceView })))
 
@@ -160,6 +160,7 @@ export function PutLab() {
     backtest,
     regimeVerdict,
     accuracy,
+    regimeAccuracy,
     sweep,
     cadence,
     dataQuality,
@@ -239,7 +240,7 @@ export function PutLab() {
       case 'bakeoff':
         return <BakeOffView controls={controls} headline={signalHeadline} />
       case 'regime':
-        return <RegimeView regimes={market.regimes} vix={vix} accuracy={accuracy} />
+        return <RegimeView regimes={market.regimes} vix={vix} accuracy={regimeAccuracy} />
       case 'marks':
         return <MarksView key={controls.asset} asset={controls.asset} regimes={regimes} />
       case 'surface':

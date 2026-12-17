@@ -170,11 +170,13 @@ describe('the real tree', () => {
     expect(paths).toContain('api/http.ts')
     expect(paths).toContain('book/OverlayView.tsx')
     expect(paths).toContain('shared/resource.ts')
+    expect(paths).toContain('regime/RegimeView.tsx')
     expect(paths).toContain('shell/PutLab.tsx')
     expect(paths).toContain('marks/MarksChart.tsx')
     expect(paths).toContain('surface/SurfaceView.tsx')
     // Each migrated folder's imports are seen: the parser finds the Book's, the Marks', the Surface's and the shell's.
     expect(importsOf('book/OverlayView.tsx', files['book/OverlayView.tsx']!).length).toBeGreaterThan(3)
+    expect(importsOf('regime/RegimeView.tsx', files['regime/RegimeView.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('marks/MarksChart.tsx', files['marks/MarksChart.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('surface/SurfaceView.tsx', files['surface/SurfaceView.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('shell/PutLab.tsx', files['shell/PutLab.tsx']!).length).toBeGreaterThan(8)

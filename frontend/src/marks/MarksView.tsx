@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { RegimeTimelineView } from '../api/client'
+import type { RegimeTimelineView } from '../api/regime'
 import type { MarksCoverage } from '../api/marks'
 import { useResource } from '../shared/useResource'
 import { MarksChart } from './MarksChart'

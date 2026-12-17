@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { RegimeTimelineView } from '../api/client'
+import type { RegimeTimelineView } from '../api/regime'
 import type { MarksSource } from '../api/marks'
 import { Th } from '../components/putlab/Th'
 import { REGIME_FILL, REGIME_ORDER } from '../shared/regimeColors'

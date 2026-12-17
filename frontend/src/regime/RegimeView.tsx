@@ -1,14 +1,12 @@
-import type {
-  AccuracyResponse,
-  RegimeTimelineView,
-  VixStretchResponse,
-} from '../../../api/client'
-import { ConceptInfo } from '../ConceptInfo'
-import { fmtFixed } from '../format'
-import type { ResourceState } from '../../../shared/resourceState'
-import { REGIME_FILL, REGIME_ORDER } from '../../../shared/regimeColors'
-import type { ReadState } from '../../../shared/resource'
-import { Th } from '../Th'
+import type { AccuracyResponse } from '../api/client'
+import type { RegimeTimelineView, VixStretchResponse } from '../api/regime'
+import { ConceptInfo } from '../components/putlab/ConceptInfo'
+import { fmtFixed } from '../components/putlab/format'
+import type { ResourceState } from '../shared/resourceState'
+import { REGIME_FILL, REGIME_ORDER } from '../shared/regimeColors'
+import type { ReadState } from '../shared/resource'
+import { Th } from '../components/putlab/Th'
+import { bandShare, residualNote, residualSign, residualsOf, timelineSummary } from './backdrop'
 
 /* "What regime are we in?"
  *
@@ -24,9 +22,12 @@ import { Th } from '../Th'
  * (B1, docs/adr/0038): still loading, failed (the shell reads it once, so a
  * failure is final until a reload), or read but empty. A "Loading" that never
  * ends is not one of them.
+ *
+ * `accuracy` is the shell's residuals read for the controls it is keyed on
+ * (name, strike, tenor and years) as they are now: one made at the previous
+ * strike shows as measuring, never under the new one (shell/keyedState.ts's
+ * shownFor).
  */
-
-const signedPct = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(2)}%`
 
 interface Props {
   regimes: ReadState<RegimeTimelineView>
@@ -50,7 +51,8 @@ export function RegimeView({ regimes: read, vix, accuracy }: Props) {
     )
   }
   const regimes = read.data
-  if (regimes.segments.length === 0) {
+  const summary = timelineSummary(regimes)
+  if (summary === null) {
     return (
       <p className="pl-status" role="status">
         No regime history as of {regimes.as_of}: the timeline has no sessions to show.
@@ -58,19 +60,12 @@ export function RegimeView({ regimes: read, vix, accuracy }: Props) {
     )
   }
 
-  const total = Object.values(regimes.day_counts).reduce((a, b) => a + b, 0) || 1
-  const first = regimes.segments[0]!.start
-  const last = regimes.segments[regimes.segments.length - 1]!.end
-  const residuals =
-    accuracy.status === 'ready' ? accuracy.data.model.residual_by_regime : ({} as Record<string, number>)
+  const { total, first, last, longest } = summary
   // The residuals replicate whichever published program sits nearest the
   // strike and tenor on the rail (accuracy.select_reference), so the copy
   // names the one it used and reads the sign off the numbers, never off PPUT.
-  const reference = accuracy.status === 'ready' ? accuracy.data.model.reference : null
-  const calm = residuals.calm
-  const crisis = residuals.crisis
-  const measured = Object.values(residuals)
-  const longest = [...regimes.segments].sort((a, b) => b.n_days - a.n_days).slice(0, 5)
+  const { residuals, reference } = residualsOf(accuracy)
+  const sign = residualSign(residuals)
 
   return (
     <div>
@@ -161,16 +156,16 @@ export function RegimeView({ regimes: read, vix, accuracy }: Props) {
               The residuals could not be read: {accuracy.message}.
             </span>
           )}
-          {calm !== undefined && crisis !== undefined && calm > 0 && crisis < 0 ? (
+          {sign?.kind === 'flips' ? (
             <>
               It <em>flips sign</em> in a crisis rather than ramping up from calm &mdash; the model is too cheap in
               quiet markets and too dear in a dislocation.
             </>
-          ) : measured.length > 0 && measured.every((v) => v > 0) ? (
-            <>It is positive in every measured regime: the model prices these puts too cheap throughout{crisis !== undefined ? ', crisis included' : ''}.</>
-          ) : measured.length > 0 && measured.every((v) => v < 0) ? (
+          ) : sign?.kind === 'positive' ? (
+            <>It is positive in every measured regime: the model prices these puts too cheap throughout{sign.crisisIncluded ? ', crisis included' : ''}.</>
+          ) : sign?.kind === 'negative' ? (
             <>It is negative in every measured regime: the model prices these puts too dear throughout.</>
-          ) : measured.length > 0 ? (
+          ) : sign?.kind === 'mixed' ? (
             <>Read its sign band by band below.</>
           ) : null}
         </p>
@@ -184,17 +179,9 @@ export function RegimeView({ regimes: read, vix, accuracy }: Props) {
                   <span className="pl-dot" style={{ background: REGIME_FILL[r] }} />
                   {r}
                 </div>
-                <div className="pl-stat-v">{Math.round((days / total) * 100)}%</div>
+                <div className="pl-stat-v">{bandShare(days, total)}%</div>
                 <div className="pl-stat-note">{days} sessions</div>
-                <div className="pl-stat-note">
-                  {accuracy.status === 'loading'
-                    ? 'residual: measuring…'
-                    : accuracy.status === 'error'
-                      ? 'residual not read (request failed)'
-                      : residual === undefined
-                        ? 'residual unmeasured'
-                        : `${signedPct(residual)}/yr residual`}
-                </div>
+                <div className="pl-stat-note">{residualNote(accuracy.status, residual)}</div>
               </div>
             )
           })}
