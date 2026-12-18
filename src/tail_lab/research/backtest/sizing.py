@@ -4,7 +4,7 @@ spend on premium" without the engine needing to know whether the answer is a
 flat dollar figure or a slice of the investor's wealth.
 
 Every consumer of this seam (``put_roll.compute_put_backtest``,
-``portfolio.run_portfolio``, ``ranking.rank_universe``,
+``portfolio.compute_portfolio``, ``ranking.rank_universe``,
 ``roll_schedule.build_roll_schedule``) keeps its existing ``notional: float``
 parameter untouched and adds an optional ``sizing_mode: SizingMode | None``
 next to it, exactly the way those same functions already take

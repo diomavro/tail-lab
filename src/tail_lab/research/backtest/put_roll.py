@@ -1300,9 +1300,9 @@ def load_asof_series(store: LakeStore, asset: str, as_of: dt.date) -> tuple[pd.S
     re-reading per cell. Raises ``LookupError`` if no OHLCV snapshot exists.
 
     This is the single chokepoint every backtest path reads through —
-    ``put_roll``, ``portfolio``, ``ranking``, ``metric_screen`` and the API
-    routes — so the price basis is decided here, once, for all of them. It
-    reads through :func:`load_asof_prices_cited` (the benchmark's reader) and
+    ``put_roll``, ``ranking``, ``metric_screen`` and the API routes — so the
+    price basis is decided here, once, for all of them. It reads through
+    :func:`load_asof_prices_cited` (the benchmark's and the portfolio's reader) and
     drops the ids; :func:`price_snapshot_ids` names every snapshot it read.
     """
     prices, _ = load_asof_prices_cited(store, asset, as_of)

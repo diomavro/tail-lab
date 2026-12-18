@@ -9,7 +9,7 @@ import pytest
 
 from tail_lab.contracts.ohlcv import dataset_id
 from tail_lab.lake.store import DeltaLakeStore
-from tail_lab.research.backtest.portfolio import PortfolioLeg, run_portfolio
+from tail_lab.research.backtest.portfolio import PortfolioLeg, compute_portfolio
 from tail_lab.research.backtest.put_roll import (
     load_asof_series,
     load_ohlcv_series,
@@ -637,7 +637,7 @@ def test_a_portfolio_cites_the_panel_its_legs_read(tmp_path: Path) -> None:
     store.write_bronze("vix", INGEST, pd.DataFrame({"date": PANEL_DAYS, "close": 15.0}))
     leg = PortfolioLeg(asset="spy", moneyness_pct=5.0, tenor_weeks=1.0, weight=1.0)
 
-    result = run_portfolio(store, legs=[leg], as_of=INGEST, notional=1000.0, years=0.2)
+    result = compute_portfolio(store, legs=[leg], as_of=INGEST, notional=1000.0, years=0.2).result
 
     assert store.bronze_snapshot_id("optionsdx_quotes_spy", INGEST) in result.snapshot_ids
 

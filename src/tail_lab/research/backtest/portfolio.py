@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Sequence
+from dataclasses import dataclass
 
+import pandas as pd
 from pydantic import BaseModel
 
 from tail_lab.contracts.hypothesis import Verdict
@@ -38,15 +40,15 @@ from tail_lab.research.backtest.put_roll import (
     PutBacktestResult,
     PutRollCycle,
     annualized_return,
-    load_asof_series,
-    price_snapshot_ids,
+    load_asof_prices_cited,
     run_put_roll,
+    trailing_realized_vol,
 )
 from tail_lab.research.backtest.regime_verdict import regime_breakdown
 from tail_lab.research.backtest.sizing import SizingMode
 from tail_lab.research.backtest.strike_rule import ByMoneyness
-from tail_lab.research.dividends import dividend_lookup, dividend_snapshot_id
-from tail_lab.research.regimes.timeline import VIX_DATASET, compute_regime_timeline
+from tail_lab.research.dividends import dividend_lookup
+from tail_lab.research.regimes.timeline import compute_regime_timeline_cited
 
 
 class InvalidPortfolio(ValueError):
@@ -97,6 +99,39 @@ class PortfolioResult(BaseModel):
     legs: list[LegResult]
     equity_curve: list[EquityPoint]
     snapshot_ids: list[str]
+
+
+@dataclass(frozen=True)
+class PortfolioRun:
+    """The portfolio and the partitions it was read from, each id from the
+    read that used it (:func:`compute_portfolio`): the regime timeline's VIX,
+    every scored leg's OHLCV and optionsDX panel ids (deduplicated, in read
+    order) and the ``tiingo_eod`` ids their dividends came from (one, unless
+    an ingest landed between two legs' reads; none before the first Tiingo
+    ingest). ``n_legs`` and ``notional`` are the request's, for the log."""
+
+    result: PortfolioResult
+    vix_snapshot_id: str
+    price_snapshot_ids: tuple[str, ...]
+    dividend_snapshot_ids: tuple[str, ...]
+    n_legs: int
+    notional: float
+
+    def log_fields(self, *, code_sha: str) -> dict[str, object]:
+        """The ``putlab.portfolio`` line's fields, in the order the route logs
+        them. ``code_sha`` is the deploy's, which ``research/`` cannot read."""
+        result = self.result
+        return {
+            "dividend_snapshot": ";".join(self.dividend_snapshot_ids) or None,
+            "as_of": result.as_of,
+            "n_legs": self.n_legs,
+            "notional": self.notional,
+            "years": result.lookback_years,
+            "code_sha": code_sha,
+            "verdict": result.verdict,
+            "roi_on_premium": result.roi_on_premium,
+            "snapshots": ";".join(result.snapshot_ids),
+        }
 
 
 def _traded_span(
@@ -171,7 +206,7 @@ def _combine_curves(curves: Sequence[list[tuple[dt.date, float]]]) -> list[Equit
     return points
 
 
-def run_portfolio(
+def compute_portfolio(
     store: LakeStore,
     *,
     legs: list[PortfolioLeg],
@@ -179,12 +214,19 @@ def run_portfolio(
     notional: float,
     years: float,
     sizing_mode: SizingMode | None = None,
-) -> PortfolioResult:
-    """Backtest a weighted mix of OOM-put legs as of ``as_of``.
+) -> PortfolioRun:
+    """Read the VIX regime timeline and each leg's prices and dividends as of
+    ``as_of``, and backtest the weighted mix of legs (:func:`run_portfolio`).
+    The run cites the partitions those reads resolved, each from its own read:
+    the timeline's VIX (:func:`compute_regime_timeline_cited`), every leg's
+    OHLCV and optionsDX panel (:func:`load_asof_prices_cited`) and its
+    ``tiingo_eod`` (:func:`dividend_lookup`). No id is looked up again after
+    the reads.
 
     Raises :class:`InvalidPortfolio` if there are no legs or the weights sum to
     zero, and ``DataNotKnown`` if the VIX regime timeline is missing or no leg can be
-    scored (every leg lacks data / too short a window).
+    scored (every leg lacks data / too short a window). A leg whose reads or
+    roll raise ``LookupError`` is skipped, and nothing it read is cited.
 
     ``sizing_mode``, when given, resolves the *total* capital pool and
     ``notional`` is ignored; it resolves with ``n_legs=1`` because this
@@ -200,32 +242,86 @@ def run_portfolio(
         raise InvalidPortfolio("leg weights must sum to a positive number")
     budget = sizing_mode.resolve(n_legs=1) if sizing_mode is not None else notional
 
-    timeline = compute_regime_timeline(store, as_of=as_of)
+    timeline, vix_snapshot_id = compute_regime_timeline_cited(store, as_of=as_of)
 
-    leg_results: list[LegResult] = []
-    units: list[PutBacktestResult] = []
-    pooled_cycles: list[PutRollCycle] = []
-    per_leg_cum: list[list[tuple[dt.date, float]]] = []
-    snapshot_ids: list[str] = [store.bronze_snapshot_id(VIX_DATASET, as_of)]
-
+    rolled: list[tuple[PortfolioLeg, PutBacktestResult]] = []
+    price_ids: list[str] = []
+    dividend_ids: list[str] = []
     for leg in legs:
-        share = leg.weight / total_weight
         try:
-            prices, realized_vol_proxy = load_asof_series(store, leg.asset, as_of)
-            unit = run_put_roll(
-                prices,
-                realized_vol_proxy,
-                asset=leg.asset,
-                as_of=as_of,
-                notional=1.0,
-                rule=ByMoneyness(leg.moneyness_pct),
-                tenor_weeks=leg.tenor_weeks,
-                lookback_years=years,
-                basis=PricingBasis(dividends=dividend_lookup(store, leg.asset, as_of).lookup),
-            )
+            unit, leg_price_ids, leg_dividend_id = _roll_leg(store, leg, as_of=as_of, years=years)
         except LookupError:
             continue  # skip a leg with no data / too short a window
+        rolled.append((leg, unit))
+        price_ids.extend(i for i in leg_price_ids if i not in price_ids)
+        if leg_dividend_id and leg_dividend_id not in dividend_ids:
+            dividend_ids.append(leg_dividend_id)
 
+    result = run_portfolio(
+        rolled,
+        timeline,
+        as_of=as_of,
+        budget=budget,
+        total_weight=total_weight,
+        years=years,
+        # The dividend snapshot the legs priced with, once (absent before the
+        # first Tiingo ingest, when every q was an unknown 0).
+        snapshot_ids=[vix_snapshot_id, *price_ids, *dividend_ids],
+    )
+    return PortfolioRun(
+        result=result,
+        vix_snapshot_id=vix_snapshot_id,
+        price_snapshot_ids=tuple(price_ids),
+        dividend_snapshot_ids=tuple(dividend_ids),
+        n_legs=len(legs),
+        notional=notional,
+    )
+
+
+def _roll_leg(
+    store: LakeStore, leg: PortfolioLeg, *, as_of: dt.date, years: float
+) -> tuple[PutBacktestResult, list[str], str | None]:
+    """One leg rolled at unit notional, with the price ids and the dividend id
+    its own reads resolved. Raises ``LookupError`` when the leg has no data or
+    too short a window."""
+    prices, price_ids = load_asof_prices_cited(store, leg.asset, as_of)
+    dividends = dividend_lookup(store, leg.asset, as_of)
+    unit = run_put_roll(
+        prices,
+        trailing_realized_vol(prices),
+        asset=leg.asset,
+        as_of=as_of,
+        notional=1.0,
+        rule=ByMoneyness(leg.moneyness_pct),
+        tenor_weeks=leg.tenor_weeks,
+        lookback_years=years,
+        basis=PricingBasis(dividends=dividends.lookup),
+    )
+    return unit, price_ids, dividends.snapshot_id
+
+
+def run_portfolio(
+    rolled: Sequence[tuple[PortfolioLeg, PutBacktestResult]],
+    timeline: pd.Series,
+    *,
+    as_of: dt.date,
+    budget: float,
+    total_weight: float,
+    years: float,
+    snapshot_ids: list[str],
+) -> PortfolioResult:
+    """The blended result of legs already rolled at unit notional, each scaled
+    to its share (``leg.weight / total_weight``, the weight summed over every
+    leg asked for, scored or not) of ``budget``. Pure: no reads. Raises
+    ``DataNotKnown`` when no leg was rolled."""
+    if not rolled:
+        raise DataNotKnown(f"no portfolio leg could be scored as of {as_of.isoformat()}")
+
+    leg_results: list[LegResult] = []
+    pooled_cycles: list[PutRollCycle] = []
+    per_leg_cum: list[list[tuple[dt.date, float]]] = []
+    for leg, unit in rolled:
+        share = leg.weight / total_weight
         leg_budget = share * budget
         s = leg_budget / unit.n_cycles  # per-roll budget
         scaled = [_scaled(c, s) for c in unit.cycles]
@@ -235,12 +331,6 @@ def run_portfolio(
         _, leg_verdict = regime_breakdown(scaled, timeline)
 
         per_leg_cum.append(_cum_curve(scaled))
-
-        for snap in price_snapshot_ids(store, leg.asset, as_of):
-            if snap not in snapshot_ids:
-                snapshot_ids.append(snap)
-
-        units.append(unit)
         leg_results.append(
             LegResult(
                 asset=leg.asset,
@@ -258,9 +348,7 @@ def run_portfolio(
             )
         )
 
-    if not leg_results:
-        raise DataNotKnown(f"no portfolio leg could be scored as of {as_of.isoformat()}")
-
+    units = [unit for _, unit in rolled]
     combined_curve = _combine_curves(per_leg_cum)
     total_premium = sum(r.total_premium for r in leg_results)
     total_payoff = sum(c.payoff for c in pooled_cycles)
@@ -291,7 +379,5 @@ def run_portfolio(
         verdict=combined_verdict,
         legs=leg_results,
         equity_curve=combined_curve,
-        # The dividend snapshot every leg priced with, once (absent before the
-        # first Tiingo ingest, when every q was an unknown 0).
-        snapshot_ids=snapshot_ids + [d for d in [dividend_snapshot_id(store, as_of)] if d],
+        snapshot_ids=snapshot_ids,
     )

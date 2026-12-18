@@ -436,7 +436,8 @@ def _rank_one(symbol: str, ctx: _RankContext) -> RankedAsset | None:
 def snapshot_ids_for(store: LakeStore, as_of: dt.date, symbols: Iterable[str]) -> list[str]:
     """The bronze snapshots a universe-wide screen read, for its provenance.
 
-    Mirrors `portfolio.py`'s `snapshot_ids`: VIX first (every regime verdict
+    Looked up after the reads, unlike `portfolio.py`'s, which come from
+    them (``AGENT_TODO.md``), but in the same order: VIX first (every regime verdict
     depends on it, whether or not any name was scored), then each scored
     name's own price snapshots (OHLCV, and the optionsDX panel where one
     is consulted for prehistory), deduplicated, then the dividend snapshot every

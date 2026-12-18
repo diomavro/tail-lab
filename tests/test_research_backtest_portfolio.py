@@ -11,7 +11,7 @@ import pytest
 
 from tail_lab.contracts.ohlcv import dataset_id
 from tail_lab.lake.store import DataNotKnown, DeltaLakeStore
-from tail_lab.research.backtest.portfolio import InvalidPortfolio, PortfolioLeg, run_portfolio
+from tail_lab.research.backtest.portfolio import InvalidPortfolio, PortfolioLeg, compute_portfolio
 from tail_lab.research.backtest.put_roll import annualized_return
 from tail_lab.research.backtest.sizing import FixedPremium, WealthFraction
 
@@ -60,7 +60,7 @@ def test_portfolio_premium_matches_notional_and_nets_sum(tmp_path: Path) -> None
         PortfolioLeg(asset="spy", moneyness_pct=5, tenor_weeks=4, weight=1),
         PortfolioLeg(asset="tsla", moneyness_pct=10, tenor_weeks=4, weight=1),
     ]
-    res = run_portfolio(store, legs=legs, as_of=ingest, notional=10000.0, years=1.0)
+    res = compute_portfolio(store, legs=legs, as_of=ingest, notional=10000.0, years=1.0).result
 
     # Weights normalize to shares that sum to 1 -> total premium == notional.
     assert res.total_premium == pytest.approx(10000.0)
@@ -103,13 +103,13 @@ def test_weights_are_normalized_by_share(tmp_path: Path) -> None:
         PortfolioLeg(asset="spy", moneyness_pct=5, tenor_weeks=4, weight=1),
         PortfolioLeg(asset="tsla", moneyness_pct=10, tenor_weeks=4, weight=3),
     ]
-    res = run_portfolio(store, legs=legs, as_of=ingest, notional=10000.0, years=1.0)
+    res = compute_portfolio(store, legs=legs, as_of=ingest, notional=10000.0, years=1.0).result
     by = {r.asset: r for r in res.legs}
     assert by["spy"].total_premium == pytest.approx(2500.0)  # 1/4 of capital
     assert by["tsla"].total_premium == pytest.approx(7500.0)  # 3/4 of capital
 
 
-def test_run_portfolio_sizing_mode_overrides_notional(tmp_path: Path) -> None:
+def test_compute_portfolio_sizing_mode_overrides_notional(tmp_path: Path) -> None:
     """``sizing_mode`` resolves the *total* capital pool and ``notional`` is
     ignored; it resolves with ``n_legs=1`` because the weight-based split
     above is what divides the pool across legs, so ``FixedPremium(x)`` must
@@ -122,20 +122,20 @@ def test_run_portfolio_sizing_mode_overrides_notional(tmp_path: Path) -> None:
         PortfolioLeg(asset="spy", moneyness_pct=5, tenor_weeks=4, weight=1),
         PortfolioLeg(asset="tsla", moneyness_pct=10, tenor_weeks=4, weight=1),
     ]
-    plain = run_portfolio(store, legs=legs, as_of=ingest, notional=10000.0, years=1.0)
-    via_fixed = run_portfolio(
+    plain = compute_portfolio(store, legs=legs, as_of=ingest, notional=10000.0, years=1.0).result
+    via_fixed = compute_portfolio(
         store, legs=legs, as_of=ingest, notional=1.0, years=1.0, sizing_mode=FixedPremium(10000.0)
-    )
+    ).result
     assert via_fixed.model_dump() == plain.model_dump()
 
-    via_wealth = run_portfolio(
+    via_wealth = compute_portfolio(
         store,
         legs=legs,
         as_of=ingest,
         notional=1.0,
         years=1.0,
         sizing_mode=WealthFraction(alpha=0.5, wealth=20000.0),
-    )
+    ).result
     assert via_wealth.notional == pytest.approx(10000.0)
     assert via_wealth.model_dump() == plain.model_dump()
 
@@ -150,7 +150,7 @@ def test_diversification_combined_dd_not_worse_than_sum(tmp_path: Path) -> None:
         PortfolioLeg(asset="spy", moneyness_pct=5, tenor_weeks=4, weight=1),
         PortfolioLeg(asset="tsla", moneyness_pct=8, tenor_weeks=8, weight=1),
     ]
-    res = run_portfolio(store, legs=legs, as_of=ingest, notional=10000.0, years=1.0)
+    res = compute_portfolio(store, legs=legs, as_of=ingest, notional=10000.0, years=1.0).result
     # Both are <= 0; combined is the shallower (>=) drop.
     assert res.combined_max_drawdown >= res.sum_individual_max_drawdown - 1e-6
 
@@ -165,13 +165,15 @@ def test_portfolio_respects_no_look_ahead(tmp_path: Path) -> None:
         PortfolioLeg(asset="spy", moneyness_pct=5, tenor_weeks=4, weight=1),
         PortfolioLeg(asset="tsla", moneyness_pct=10, tenor_weeks=4, weight=1),
     ]
-    res1 = run_portfolio(store, legs=legs, as_of=day1, notional=10000.0, years=10.0)
+    res1 = compute_portfolio(store, legs=legs, as_of=day1, notional=10000.0, years=10.0).result
 
     # Restate everything wildly at a later snapshot; as-of day1 must be unmoved.
     _seed_vix(store, day2)
     _seed_ohlcv(store, "spy", day2, seed=99, vol=6.0)
     _seed_ohlcv(store, "tsla", day2, seed=98, vol=8.0)
-    res1_again = run_portfolio(store, legs=legs, as_of=day1, notional=10000.0, years=10.0)
+    res1_again = compute_portfolio(
+        store, legs=legs, as_of=day1, notional=10000.0, years=10.0
+    ).result
     assert res1_again.model_dump() == res1.model_dump()
 
 
@@ -180,9 +182,9 @@ def test_portfolio_errors(tmp_path: Path) -> None:
     ingest = dt.date(2026, 3, 2)
     _seed_two(store, ingest)
     with pytest.raises(InvalidPortfolio, match="at least one leg"):
-        run_portfolio(store, legs=[], as_of=ingest, notional=10000.0, years=1.0)
+        compute_portfolio(store, legs=[], as_of=ingest, notional=10000.0, years=1.0)
     with pytest.raises(InvalidPortfolio, match="positive"):
-        run_portfolio(
+        compute_portfolio(
             store,
             legs=[PortfolioLeg(asset="spy", moneyness_pct=5, tenor_weeks=4, weight=0)],
             as_of=ingest,
@@ -191,7 +193,7 @@ def test_portfolio_errors(tmp_path: Path) -> None:
         )
     # A leg with no data is skipped; if none score, LookupError.
     with pytest.raises(DataNotKnown, match="no portfolio leg"):
-        run_portfolio(
+        compute_portfolio(
             store,
             legs=[PortfolioLeg(asset="nope", moneyness_pct=5, tenor_weeks=4, weight=1)],
             as_of=ingest,
