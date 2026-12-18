@@ -283,7 +283,7 @@ export function Portfolio({
             <p className="pl-note" style={{ marginBottom: 12 }}>
               Every leg&rsquo;s realized P&amp;L, summed on one date axis.
             </p>
-            <EquityCurve equityCurve={r.equity_curve} cycles={[]} />
+            <EquityCurve equityCurve={r.equity_curve} />
           </section>
 
           <section className="pl-section">

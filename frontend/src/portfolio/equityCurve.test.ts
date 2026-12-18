@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import type { EquityPoint, PutBacktestCycle } from '../api/client'
-import { curveModel, curveShown, H, nearestIndex, PAD, settledDates, W } from './equityCurve'
+import type { EquityPoint } from '../api/client'
+import { curveModel, H, nearestIndex, PAD, W } from './equityCurve'
 
 /* EquityCurve's geometry (docs/adr/0038 batch 8). */
 
@@ -58,21 +58,5 @@ describe('nearestIndex', () => {
     expect(nearestIndex(m, W)).toBe(1)
     expect(nearestIndex(m, W / 2)).toBe(0)
     expect(nearestIndex(m, W / 2 + 1)).toBe(1)
-  })
-})
-
-test('only the rolls that paid off net are marked', () => {
-  const cycle = (expiry_date: string, net: number) => ({ expiry_date, net }) as PutBacktestCycle
-  expect(settledDates([cycle('2022-02-03', 120), cycle('2022-03-03', 0), cycle('2022-04-03', -40)])).toEqual(
-    new Set(['2022-02-03']),
-  )
-})
-
-describe('curveShown', () => {
-  test('the daily mark-to-model curve when there is one, else the realized curve', () => {
-    const mtm = [pt('2022-01-04', 1)]
-    expect(curveShown(CURVE, mtm)).toEqual({ isDaily: true, curve: mtm })
-    expect(curveShown(CURVE, [])).toEqual({ isDaily: false, curve: CURVE })
-    expect(curveShown(CURVE, undefined)).toEqual({ isDaily: false, curve: CURVE })
   })
 })

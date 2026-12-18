@@ -730,7 +730,6 @@
 .pl-ytick-rate { right: auto; left: 0; }
 .pl-ytick-hurdle { color: var(--cyan-2); }
 .pl-eq-area { fill: color-mix(in srgb, var(--ink) 10%, transparent); }
-.pl-eq-settle { fill: var(--paper); stroke: var(--mag); stroke-width: 2; }
 .pl-eq-cursor { stroke: var(--cyan); stroke-width: 1; }
 .pl-chart-equity svg { cursor: crosshair; }
 

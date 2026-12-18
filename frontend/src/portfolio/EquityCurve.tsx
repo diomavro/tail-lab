@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
-import type { EquityPoint, PutBacktestCycle } from '../api/client'
+import type { EquityPoint } from '../api/client'
 import { fmtDollar } from '../components/putlab/format'
-import { curveModel, curveShown, H, nearestIndex, PAD, settledDates, W } from './equityCurve'
+import { curveModel, H, nearestIndex, PAD, W } from './equityCurve'
 
 /* Cumulative P&L of a basket, on one date axis.
  *
@@ -14,30 +14,21 @@ import { curveModel, curveShown, H, nearestIndex, PAD, settledDates, W } from '.
 
 interface Props {
   equityCurve: EquityPoint[]
-  /** Daily mark-to-model curve for a single-name backtest. Optional: the
-   *  Portfolio combined view has no per-day MTM (only a realized curve over the
-   *  union of leg expiries) and falls back to equityCurve. */
-  mtmCurve?: EquityPoint[]
-  cycles: PutBacktestCycle[]
 }
 
-export function EquityCurve({ equityCurve, mtmCurve, cycles }: Props) {
+export function EquityCurve({ equityCurve }: Props) {
   const [hover, setHover] = useState<number | null>(null)
-  const { isDaily, curve } = curveShown(equityCurve, mtmCurve)
 
-  const model = useMemo(() => curveModel(curve), [curve])
+  const model = useMemo(() => curveModel(equityCurve), [equityCurve])
 
   if (!model) return null
   const { X, Y } = model
-  const marked = settledDates(cycles)
   const hovered = hover == null ? null : model.pts[hover]
 
   return (
     <>
       <div className="pl-pane-label">
-        {isDaily
-          ? 'Marked to model daily — the open put fluctuates and settles at each expiry'
-          : 'Running net P&L — premium paid out, payoffs collected at each expiry'}
+        {'Running net P&L — premium paid out, payoffs collected at each expiry'}
       </div>
       <div className="pl-chart pl-chart-equity">
         <svg
@@ -57,11 +48,6 @@ export function EquityCurve({ equityCurve, mtmCurve, cycles }: Props) {
           <path className="pl-eq-area" d={model.area} />
           <line className="pl-tape-zero" x1={PAD} x2={W - PAD} y1={model.zeroY} y2={model.zeroY} />
           <path className="pl-tape-pnl" d={model.line} />
-          {model.pts
-            .filter((p) => marked.has(p.date))
-            .map((p) => (
-              <circle key={p.date} className="pl-eq-settle" cx={X(p.t)} cy={Y(p.v)} r={4} />
-            ))}
           {hovered && (
             <line className="pl-eq-cursor" x1={X(hovered.t)} x2={X(hovered.t)} y1={PAD} y2={H - PAD} />
           )}

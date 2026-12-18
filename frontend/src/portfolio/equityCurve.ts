@@ -1,4 +1,4 @@
-import type { EquityPoint, PutBacktestCycle } from '../api/client'
+import type { EquityPoint } from '../api/client'
 
 /* EquityCurve's geometry, lifted out of EquityCurve.tsx (docs/adr/0038 batch
  * 8): the same curve always maps to the same path, ticks and hover point. */
@@ -23,17 +23,6 @@ export interface CurveModel {
   zeroY: number
   first: string
   last: string
-}
-
-/** The curve drawn: the daily mark-to-model curve when there is one, else
- *  the realized curve (the Portfolio's combined view has no daily MTM). */
-export function curveShown(
-  equityCurve: EquityPoint[],
-  mtmCurve: EquityPoint[] | undefined,
-): { isDaily: boolean; curve: EquityPoint[] } {
-  return mtmCurve !== undefined && mtmCurve.length > 0
-    ? { isDaily: true, curve: mtmCurve }
-    : { isDaily: false, curve: equityCurve }
 }
 
 /** The curve in the W x H box, PAD in from each edge. The y-range always
@@ -71,9 +60,4 @@ export function nearestIndex(model: CurveModel, x: number): number {
     if (Math.abs(X(model.pts[i]!.t) - x) < Math.abs(X(model.pts[best]!.t) - x)) best = i
   }
   return best
-}
-
-/** The expiries of the rolls that paid off net, which the curve marks. */
-export function settledDates(cycles: PutBacktestCycle[]): Set<string> {
-  return new Set(cycles.filter((c) => c.net > 0).map((c) => c.expiry_date))
 }
