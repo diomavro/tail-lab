@@ -86,7 +86,7 @@ from tail_lab.research.backtest.model_plan import (
     MEASURED_VOL_GAP,
     compute_model_plan,
 )
-from tail_lab.research.backtest.portfolio import PortfolioResult, run_portfolio
+from tail_lab.research.backtest.portfolio import PortfolioResult, compute_portfolio
 from tail_lab.research.backtest.put_roll import (
     DEFAULT_RATE,
     MODEL_PRICED_MAX_MONEYNESS_PCT,
@@ -742,7 +742,7 @@ def putlab_portfolio(body: PortfolioRequest, now: NowDep, store: LakeStoreDep) -
     # the same resolution over the same clock.
     resolved = body.as_of or now.date()
     try:
-        result = run_portfolio(
+        run = compute_portfolio(
             store,
             legs=body.legs,
             as_of=resolved,
@@ -753,20 +753,8 @@ def putlab_portfolio(body: PortfolioRequest, now: NowDep, store: LakeStoreDep) -
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    log_event(
-        logger,
-        "putlab.portfolio",
-        dividend_snapshot=dividend_snapshot_id(store, resolved),
-        as_of=resolved,
-        n_legs=len(body.legs),
-        notional=body.notional,
-        years=body.years,
-        code_sha=get_settings().code_sha,
-        verdict=result.verdict,
-        roi_on_premium=result.roi_on_premium,
-        snapshots=";".join(result.snapshot_ids),
-    )
-    return result
+    log_event(logger, "putlab.portfolio", **run.log_fields(code_sha=get_settings().code_sha))
+    return run.result
 
 
 @router.get("/api/putlab/universe")

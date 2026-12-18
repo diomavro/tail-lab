@@ -252,7 +252,21 @@ def compute_regime_timeline(store: LakeStore, *, as_of: dt.date) -> pd.Series:
     propagates. Raises ``LookupError`` if no VIX snapshot exists as of that
     date -- VIX is the mandatory half, credit is an optional escalation.
     """
-    vix_labels = label_vix_series(load_vix_close(store, as_of=as_of))
+    return _regime_timeline(store, load_vix_close(store, as_of=as_of), as_of=as_of)
+
+
+def compute_regime_timeline_cited(store: LakeStore, *, as_of: dt.date) -> tuple[pd.Series, str]:
+    """:func:`compute_regime_timeline` plus the id of the VIX snapshot its
+    labels came from, both from one resolution (:func:`load_vix_close_cited`),
+    so an ingest after the read cannot make a caller cite a VIX it never
+    labelled. The credit escalation's reads are not cited."""
+    vix_close, vix_snapshot_id = load_vix_close_cited(store, as_of=as_of)
+    return _regime_timeline(store, vix_close, as_of=as_of), vix_snapshot_id
+
+
+def _regime_timeline(store: LakeStore, vix_close: pd.Series, *, as_of: dt.date) -> pd.Series:
+    """The labels for ``vix_close``, escalated by the credit known on ``as_of``."""
+    vix_labels = label_vix_series(vix_close)
     try:
         credit = load_credit_oas(store, as_of=as_of)
     except NoCreditHistory:
