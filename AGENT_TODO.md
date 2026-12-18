@@ -2997,6 +2997,24 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       fields; the route logs those (ADR 0037 Decision 5). Pin it with a
       race test and byte-identical route diffs, as batch 6.5 did for the
       Book (`tests/test_research_backtest_book_reads.py`).
+- [ ] **The regime timeline's credit escalation is never cited (2026-12-18,
+      ADR 0037 batch 6.6 review; predates it).** `_regime_timeline`
+      (`research/regimes/timeline.py:271`) reads HY OAS through
+      `load_credit_oas` (the `credit` partitions plus `credit_archive`) and
+      can escalate a day's label, so a credit ingest can move every verdict
+      built on the timeline; but no caller's `snapshot_ids` or log names a
+      credit snapshot, the portfolio's included (it cites the VIX only).
+      **Fix:** have the history read return what it read (the partition
+      dates, or ids, per dataset) beside the series, carry them out of
+      `compute_regime_timeline_cited`, and cite them where the VIX id is.
+- [ ] **No contract keeps `research/` from importing `config` (2026-12-18,
+      ADR 0037 batch 6.6 review).** The batch 6 runs take `code_sha` from
+      the route (`log_fields(code_sha=)`), their docstrings saying
+      `research/` cannot read it, and nothing in `research/` imports
+      `config` today; but no import-linter contract forbids it, so a
+      `research/` module could read the environment and pass the gate.
+      **Fix:** a `forbidden` contract from `tail_lab.research` to
+      `tail_lab.config` in `pyproject.toml` (a guarded path: Dio's call).
 - [ ] **Private names used across modules (#185):** `walk_forward` imports
       `_ALL_METRIC_NAMES`, `_COMPOSITE`, `_LABELS` and `_spearman` from
       `metric_screen`, and `_returns` from `ranking`. Make them public.
