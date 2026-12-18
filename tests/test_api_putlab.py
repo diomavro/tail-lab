@@ -1985,16 +1985,19 @@ def test_the_portfolio_route_makes_one_research_call_and_logs_once(
     """ADR 0037 Decision 5: deps, one research call, the stamp and the log.
     The line cites what the response cites, and the dividend partition the
     legs priced with."""
+    from tail_lab.config import Settings
     from tests.test_research_dividends import seed_tiingo_eod
 
     store = app.dependency_overrides[get_lake_store]()
     today = dt.datetime.now(dt.UTC).date()
     seed_tiingo_eod(store, ["spy"], today)
     calls = _counted(monkeypatch, "compute_portfolio")
+    monkeypatch.setattr(putlab_routes, "get_settings", lambda: Settings(code_sha="abc1234"))
     with caplog.at_level("INFO", logger="tail_lab.api.putlab"):
         body = client.post("/api/putlab/portfolio", json=_PORTFOLIO_BODY).json()
     assert calls == [1]
     line = _portfolio_line(caplog)
+    assert " code_sha=abc1234 " in line
     tiingo = store.bronze_snapshot_id("tiingo_eod", today)
     assert body["snapshot_ids"] == [
         store.bronze_snapshot_id("vix", today),
@@ -2003,6 +2006,53 @@ def test_the_portfolio_route_makes_one_research_call_and_logs_once(
     ]
     assert f" dividend_snapshot={tiingo} " in line
     assert line.endswith(f" snapshots={';'.join(body['snapshot_ids'])}")
+
+
+@pytest.mark.parametrize(
+    ("legs", "seed_vix", "status", "detail"),
+    [
+        # InvalidPortfolio, a request that describes no portfolio.
+        (
+            [{"asset": "spy", "moneyness_pct": 5, "tenor_weeks": 4, "weight": 0}],
+            True,
+            422,
+            "leg weights must sum to a positive number",
+        ),
+        # Every leg skipped: nothing is known to score.
+        (
+            [{"asset": "zzzz", "moneyness_pct": 5, "tenor_weeks": 4, "weight": 1}],
+            True,
+            404,
+            "no portfolio leg could be scored as of {today}",
+        ),
+        # No VIX: the regime timeline is not known.
+        (_PORTFOLIO_BODY["legs"], False, 404, "no VIX known as of {today}"),
+    ],
+)
+def test_the_portfolio_route_refuses_with_the_status_its_error_means(
+    tmp_path: Path,
+    legs: object,
+    seed_vix: bool,
+    status: int,
+    detail: str,
+) -> None:
+    """ADR 0037 Decision 2: a request that describes no portfolio is a 422,
+    data not known as of the date a 404."""
+    today = dt.datetime.now(dt.UTC).date()
+    store = DeltaLakeStore(tmp_path)
+    _seed_ohlcv(store, "spy", today)
+    if seed_vix:
+        _seed_vix(store, today)
+    _clear_putlab_caches()
+    app.dependency_overrides[get_lake_store] = lambda: store
+    try:
+        resp = TestClient(app).post(
+            "/api/putlab/portfolio", json={"legs": legs, "notional": 10000, "years": 1}
+        )
+    finally:
+        app.dependency_overrides.pop(get_lake_store, None)
+    assert resp.status_code == status
+    assert resp.json() == {"detail": detail.format(today=today.isoformat())}
 
 
 def test_the_portfolio_route_cites_the_partitions_it_read(

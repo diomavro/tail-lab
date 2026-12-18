@@ -362,6 +362,10 @@ def test_a_skipped_leg_cites_nothing_it_read(tmp_path: Path) -> None:
     assert run.price_snapshot_ids == _partition_ids(store, DAY)["prices"]
     assert [leg.asset for leg in run.result.legs] == ["spy", "tsla"]
     assert run.n_legs == 3
+    # Each share is of the weight asked for, the skipped leg's 1 of 5
+    # included, so the scored legs deploy 4/5 of the notional.
+    assert run.result.total_premium == pytest.approx(NOTIONAL * 4 / 5)
+    assert [leg.weight for leg in run.result.legs] == pytest.approx([1 / 5, 3 / 5])
 
 
 def test_without_tiingo_no_dividend_is_cited(tmp_path: Path) -> None:
