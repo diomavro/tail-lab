@@ -503,6 +503,42 @@ describe('actions', () => {
     expect(handle.snapshot()).toEqual({ status: 'error', params: 'a', httpStatus: null, message: 'bad params' })
   })
 
+  test('run resolves to the state it settled into, so a next step can chain on it', async () => {
+    const { calls, handle } = actionSetup()
+    const ok = handle.run('a')
+    calls[0]!.resolve('A')
+    expect(await ok).toEqual({ status: 'ready', params: 'a', data: 'A' })
+    expect(await ok).toBe(handle.snapshot())
+    const bad = handle.run('b')
+    calls[1]!.reject(new ApiError('no such name', 404, 'no such name'))
+    expect(await bad).toEqual({ status: 'absent', params: 'b', httpStatus: 404, message: 'no such name' })
+    expect(await bad).toBe(handle.snapshot())
+  })
+
+  test('a superseded run resolves to null, whether its answer lands or fails, so nothing chains on it', async () => {
+    // The Portfolio backtests the basket its screen picked only when the
+    // screen is still the current run: a stale pick must not start a backtest.
+    const { calls, handle } = actionSetup()
+    const first = handle.run('a')
+    const second = handle.run('b')
+    const third = handle.run('c')
+    calls[0]!.resolve('A')
+    calls[1]!.reject(new Error('aborted'))
+    expect(await first).toBeNull()
+    expect(await second).toBeNull()
+    calls[2]!.resolve('C')
+    expect(await third).toEqual({ status: 'ready', params: 'c', data: 'C' })
+  })
+
+  test('a run that throws before returning a promise resolves to its error, never rejects', async () => {
+    const handle = defineAction<string, string>({
+      perform: () => {
+        throw new TypeError('bad params')
+      },
+    }).handle()
+    await expect(handle.run('a')).resolves.toEqual({ status: 'error', params: 'a', httpStatus: null, message: 'bad params' })
+  })
+
   test('starts idle, and the snapshot is stable', () => {
     const { handle } = actionSetup()
     expect(handle.snapshot()).toEqual({ status: 'idle' })

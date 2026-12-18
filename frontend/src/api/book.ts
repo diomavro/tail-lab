@@ -1,8 +1,11 @@
-// The Book's reads (docs/adr/0038 batch 1): the hedge overlay, the
-// real-quote book plan and the model plan, with their response types. They
-// mirror the backend's pydantic models in api/schemas.py by hand.
+// The book router's fetchers (docs/adr/0037's `book`: `hedge-overlay`, both
+// `book-plan` routes and `portfolio`), with their response types. The Book's
+// three reads moved here in docs/adr/0038 batch 1, the Portfolio's run in
+// batch 8. They mirror the backend's pydantic models by hand: api/schemas.py,
+// and research/backtest/portfolio.py for the Portfolio's result.
 
-import { getJson } from './http'
+import type { EquityPoint, Verdict } from './client'
+import { getJson, postJson } from './http'
 
 /** A plan's inputs as the query string its fetcher sends, every field. The
  *  Book's resources key on it too, so a cached plan is always the answer to
@@ -270,4 +273,55 @@ export interface ModelPlanParams {
 
 export function fetchModelPlan(params: ModelPlanParams, signal?: AbortSignal): Promise<ModelPlanResponse> {
   return getJson<ModelPlanResponse>('/api/putlab/book-plan/model', { query: planQuery(params), signal })
+}
+
+// ---- Portfolio (POST /api/putlab/portfolio) -- mirrors api/schemas.PortfolioRequest
+// and research/backtest/portfolio.PortfolioResult.
+
+export interface PortfolioLeg {
+  asset: string
+  moneyness_pct: number
+  tenor_weeks: number
+  weight: number
+}
+
+/** The POST body. The schema's optional `as_of` is never sent: the server
+ *  resolves the date itself (docs/adr/0038, point-in-time rules). */
+export interface PortfolioRequest {
+  legs: PortfolioLeg[]
+  notional: number
+  years: number
+}
+
+export interface PortfolioLegResult {
+  asset: string
+  name: string
+  weight: number
+  total_premium: number
+  net_pnl: number
+  roi_on_premium: number
+  annualized_return: number
+  verdict: Verdict
+  n_cycles: number
+}
+
+export interface PortfolioResponse {
+  as_of: string
+  notional: number
+  lookback_years: number
+  total_premium: number
+  total_payoff: number
+  net_pnl: number
+  roi_on_premium: number
+  annualized_return: number
+  combined_max_drawdown: number
+  sum_individual_max_drawdown: number
+  verdict: Verdict
+  legs: PortfolioLegResult[]
+  equity_curve: EquityPoint[]
+  snapshot_ids: string[]
+}
+
+export function fetchPortfolio(body: PortfolioRequest, signal?: AbortSignal): Promise<PortfolioResponse> {
+  return postJson<PortfolioResponse>('/api/putlab/portfolio', body, { signal })
 }

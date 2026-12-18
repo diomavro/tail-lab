@@ -257,7 +257,7 @@ Rules, precisely. **Distinguish two different arrows:**
 | New data source | `ingestion/<source>.py` (adapter) + a schema in `contracts/<dataset>.py`. If the source needs an API key or account, add the setup step to `HUMAN_TODO.md`, not code that assumes it exists. |
 | New sensitivity metric | `research/metrics/<metric>.py`, registered with the backtest comparison; a test pinning a synthetic case with a known answer (`docs/STANDARDS.md`). |
 | New gold mart | None exists yet, and the first one needs its own ADR (`docs/adr/0037` §Rejected). It would go in `transforms/marts/<mart>.py`, with a `contracts/` module describing its output shape. |
-| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/`, `marks/`, `surface/`, `regime/`, `pitch/` and `glossary/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `shell/putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures, whose locators for tab content go through `openPanel(page)` (`e2e/panel.ts`). |
+| New Put Lab panel | A component taking data as props, in its surface's folder under `frontend/src/` if that folder exists (`book/`, `marks/`, `surface/`, `regime/`, `pitch/`, `glossary/` and `portfolio/` so far), else in `frontend/src/components/putlab/`, styled with `.pl-*` classes in `shell/putlab.css`. Its read is a resource on `shared/useResource` (a button-driven run: an action on `shared/useAction`), defined in a `.ts` module, keyed on only its real deps; its fetcher goes over `api/http.ts` in `api/<router>.ts` once that router's module exists, else in `api/client.ts` until ADR 0038's batch 3. No new fetch effect, cache `Map` or status union is added the old way (ADR 0038 §Rollout). A spec in `frontend/e2e/`, with fixtures, whose locators for tab content go through `openPanel(page)` (`e2e/panel.ts`). |
 | New option-pricing implementation | A subclass of the `OptionPricer` ABC in `research/option_pricer.py`. Never change the interface's shape without an ADR (`docs/adr/0004`). |
 | New implied-vol surface analytic (forwards, smiles, no-arbitrage checks) | `research/vol_surface/` -- coordinates are log-forward moneyness `k = ln(K/F)` and total variance `w` (`docs/adr/0036`); a fit is never a certificate, so every diagnostic is evaluated on the observed range. |
 | New tail/strike-ladder analytic | `research/surface/<name>.py`. This package deliberately does **not** implement `OptionPricer`: it prices relative to an anchor and has no sigma, rate or clock (`docs/adr/0026`). |
@@ -275,7 +275,8 @@ type, and a non-2xx response throws `ApiError(message, status, detail)`, whose
 `message` is the server's own `detail` when it sent one. The fetchers and their
 response types are in one module per backend router as `docs/adr/0038` moves
 them (`api/book.ts`, `api/marks.ts`, `api/surface.ts` and `api/regime.ts` so
-far); the rest are still in `api/client.ts`, which keeps its own `fetch` calls
+far; `api/book.ts` holds the Portfolio's run too, which ADR 0037 puts in the
+`book` router); the rest are still in `api/client.ts`, which keeps its own `fetch` calls
 until ADR 0038's batch 3 moves them onto `http.ts`, and re-exports the regime
 types for its remaining importers until then. The
 types are mirrored by hand from the backend's pydantic response models, which
@@ -304,7 +305,10 @@ its own: it shows the shell's market-wide timeline and VIX reads and its
 accuracy read; `src/pitch/`'s `PitchView` for the Pitch and `src/glossary/`'s
 `GlossaryView` for the Glossary, neither of which makes a read, their pure
 helpers in `pitch/words.ts`, `pitch/evidence.ts` (what the Pitch derives
-from its evidence) and `glossary/groups.ts`),
+from its evidence) and `glossary/groups.ts`; `src/portfolio/`'s
+`PortfolioView` for the Portfolio, its two buttons actions in
+`portfolio/actions.ts`, its pure logic in `portfolio/basket.ts` and its
+chart's geometry in `portfolio/equityCurve.ts`),
 else under `components/putlab/views/`, which the shell imports under the
 migration clause below (the Workspace's ranking strip
 sorts by fragility or by best return, `docs/adr/0028` 2026-10-11 amendment). `ParamRail` is the *only*
@@ -354,11 +358,14 @@ own handle, which debounces a key change, lets the latest key win, keeps a
 the key it was made for. A 404 is `absent` and any other failure `error`,
 each with the HTTP status and the server's message. `shared/useAction` is the
 same for a button-driven run: a new run aborts the previous one, nothing else
-does. The state machine has no React and is tested in node
+does, and the run's promise resolves to the state it settled into (null if a
+newer run took over), so a next step chains on it without an effect: the
+Portfolio's screen starts the backtest of the basket it picked that way, and
+the chain keeps going while the tab is hidden. The state machine has no React and is tested in node
 (`shared/resource.test.ts`); the hooks are thin adapters, covered by e2e. Reads
 not moved yet still use their old wiring: `StrikeBuild` runs its own fetch
-effect, `NameSignals` and `NameCoverage` use `useRead.ts`, and the Portfolio
-and the Bake-off fetch on a button. `NameCoverage` (the Workspace's) still
+effect, `NameSignals` and `NameCoverage` use `useRead.ts`, and the Bake-off
+fetches on a button. `NameCoverage` (the Workspace's) still
 mounts the Marks tab's `marks/MarksChart`, a crossing ADR 0038's batch 11
 resolves; the two homes share the chart's resource, so a name read in one is
 a cache hit in the other.

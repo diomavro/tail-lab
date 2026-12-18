@@ -176,13 +176,18 @@ describe('the real tree', () => {
     expect(paths).toContain('surface/SurfaceView.tsx')
     expect(paths).toContain('pitch/PitchView.tsx')
     expect(paths).toContain('glossary/GlossaryView.tsx')
-    // Each migrated folder's imports are seen: the parser finds the Book's, the Regime's, the Marks', the Surface's, the Pitch's, the Glossary's and the shell's.
+    expect(paths).toContain('portfolio/Portfolio.tsx')
+    expect(paths).toContain('portfolio/actions.ts')
+    // Each migrated folder's imports are seen: the parser finds the Book's, the Regime's, the Marks', the Surface's, the Pitch's, the Glossary's, the Portfolio's and the shell's.
     expect(importsOf('book/OverlayView.tsx', files['book/OverlayView.tsx']!).length).toBeGreaterThan(3)
     expect(importsOf('regime/RegimeView.tsx', files['regime/RegimeView.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('marks/MarksChart.tsx', files['marks/MarksChart.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('surface/SurfaceView.tsx', files['surface/SurfaceView.tsx']!).length).toBeGreaterThan(8)
     expect(importsOf('pitch/PitchView.tsx', files['pitch/PitchView.tsx']!).length).toBeGreaterThan(4)
     expect(importsOf('glossary/GlossaryView.tsx', files['glossary/GlossaryView.tsx']!).length).toBeGreaterThan(1)
+    expect(importsOf('portfolio/Portfolio.tsx', files['portfolio/Portfolio.tsx']!).length).toBeGreaterThan(10)
+    // The Portfolio's runs: a .ts module, so its value imports from api/ are legal there.
+    expect(importsOf('portfolio/actions.ts', files['portfolio/actions.ts']!).filter((i) => i.target?.startsWith('api/') && !i.typeOnly)).toHaveLength(2)
     expect(importsOf('shell/PutLab.tsx', files['shell/PutLab.tsx']!).length).toBeGreaterThan(8)
   })
 
@@ -249,6 +254,13 @@ describe('rule 3: a surface imports api/, shared/, content/; only shell/ imports
     expect(violations({ 'App.tsx': "const V = lazy(() => import('./book/V'))" })).toHaveLength(1) // a lazy chunk too
     expect(violations({ 'content/c.ts': "import { V } from '../book/V'" })).toHaveLength(1)
     expect(violations({ 'shell/S.tsx': "const V = lazy(() => import('../book/V'))" })).toEqual([])
+  })
+  test("the Portfolio may import the book router's module, api/book, but not the Book's surface folder", () => {
+    // ADR 0037 puts `portfolio` in the `book` router, so the two surfaces share an api/ module and nothing else.
+    expect(violations({ 'portfolio/actions.ts': "import { fetchPortfolio } from '../api/book'" })).toEqual([])
+    expect(violations({ 'portfolio/actions.ts': "import { x } from '../book/resources'" })).toHaveLength(1)
+    // ...and, as a surface, it may not import shell/ either.
+    expect(violations({ 'portfolio/Portfolio.tsx': "import { RAIL } from '../shell/rail'" })).toHaveLength(1)
   })
   test('a surface importing its own folder, api types, shared/ and content/ passes', () => {
     expect(
