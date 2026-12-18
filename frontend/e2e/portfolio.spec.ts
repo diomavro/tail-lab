@@ -58,11 +58,33 @@ test('adds and removes legs, and refuses to remove the last one', async ({ page 
   await expect(page.getByRole('button', { name: 'Remove leg' })).toBeDisabled()
 })
 
-test('loads the fragile basket from the live screen', async ({ page }) => {
+/** The legs of the next /api/putlab/portfolio request, as sent. */
+function nextBacktestLegs(page: Page): Promise<unknown> {
+  return page
+    .waitForRequest((r) => new URL(r.url()).pathname === '/api/putlab/portfolio')
+    .then((r) => (r.postDataJSON() as { legs: unknown }).legs)
+}
+
+const screened = (assets: string[]) =>
+  assets.map((asset) => ({ asset, moneyness_pct: 10, tenor_weeks: 4, weight: 1 }))
+
+test('loads the fragile basket from the live screen, and backtests exactly the screened picks', async ({ page }) => {
+  const legs = nextBacktestLegs(page)
   await page.getByRole('button', { name: 'Load the fragile basket' }).click()
-  // Top 5 of the ranking: TSLA, IWM, XLF, EEM, QQQ.
+  // Top 5 of the ranking: TSLA, IWM, XLF, EEM, QQQ, equal-weight at the
+  // screen's 10% OOM and 4 weeks -- not the legs the panel held before.
+  expect(await legs).toEqual(screened(['tsla', 'iwm', 'xlf', 'eem', 'qqq']))
   await expect(page.locator('.pl-leg')).toHaveCount(5)
   await expect(openPanel(page).locator('.pl-stats')).toBeVisible()
+})
+
+test('the basket size picks how many names the screen keeps', async ({ page }) => {
+  const panel = openPanel(page)
+  await panel.getByRole('radiogroup', { name: 'Basket size' }).getByText('Top 3').click()
+  const legs = nextBacktestLegs(page)
+  await panel.getByRole('button', { name: 'Load the fragile basket' }).click()
+  expect(await legs).toEqual(screened(['tsla', 'iwm', 'xlf']))
+  await expect(panel.locator('.pl-leg')).toHaveCount(3)
 })
 
 // ---- The two buttons as actions (docs/adr/0038 batch 8).
@@ -118,7 +140,7 @@ test("a failed screen shows its message in place of the last result, and keeps t
   await expect(panel.getByRole('alert')).toHaveCount(0)
 })
 
-test('a run in flight disables both buttons, so it cannot be sent twice', async ({ page }) => {
+test('a backtest in flight disables both buttons, so it cannot be sent twice', async ({ page }) => {
   const run = await hold(page, '/api/putlab/portfolio')
   const panel = openPanel(page)
   await panel.getByRole('button', { name: 'Backtest the basket' }).click()
@@ -127,6 +149,28 @@ test('a run in flight disables both buttons, so it cannot be sent twice', async 
   run.release()
   await expect(panel.locator('.pl-stats')).toBeVisible()
   expect(run.sent()).toBe(1)
+})
+
+test('a screen in flight disables both buttons, so no backtest starts beside it', async ({ page }) => {
+  const screen = await hold(page, '/api/putlab/leaderboard')
+  let backtests = 0
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/api/putlab/portfolio') backtests += 1
+  })
+  const panel = openPanel(page)
+  await panel.getByRole('button', { name: 'Load the fragile basket' }).click()
+  await expect.poll(screen.sent).toBe(1)
+  await expect(panel.getByRole('button', { name: 'Screening…' })).toBeDisabled()
+  const backtest = panel.getByRole('button', { name: 'Backtest the basket' })
+  await expect(backtest).toBeDisabled()
+  await backtest.click({ force: true }) // a disabled button fires nothing
+  await page.waitForTimeout(300)
+  expect(backtests).toBe(0)
+
+  screen.release()
+  await expect(panel.locator('.pl-stats')).toBeVisible()
+  expect(backtests).toBe(1) // the one the screen started
+  expect(screen.sent()).toBe(1)
 })
 
 test('a backtest started before a tab switch lands while the tab is hidden', async ({ page }) => {

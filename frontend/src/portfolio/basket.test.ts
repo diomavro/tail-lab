@@ -31,6 +31,12 @@ describe('sharePct', () => {
     expect(three.map((l) => sharePct(l.weight, three))).toEqual([50, 25, 25])
   })
 
+  test('a share is rounded to the nearest whole percent, not down', () => {
+    // 2:1 is 66.7% and 33.3%: the larger leg reads 67%, as the label always has.
+    const legs = [leg('spy', 2), leg('tsla', 1)]
+    expect(legs.map((l) => sharePct(l.weight, legs))).toEqual([67, 33])
+  })
+
   test('a basket weighted all zero reads 0%, not NaN', () => {
     const legs = [leg('spy', 0), leg('tsla', 0)]
     expect(sharePct(0, legs)).toBe(0)

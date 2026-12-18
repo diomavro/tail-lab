@@ -27,9 +27,8 @@ import {
 // combined P&L, the diversification effect (combined drawdown vs the legs'
 // summed), and each leg's contribution + verdict.
 //
-// Behaviour is unchanged from the panel this replaces; the styling moved to
-// .pl-* and the weight copy was corrected. A weight is a share of TOTAL CAPITAL
-// OVER THE WINDOW, so a leg's per-roll budget is `notional x share / n_cycles`.
+// A weight is a share of TOTAL CAPITAL OVER THE WINDOW, so a leg's per-roll
+// budget is `notional x share / n_cycles`, and the panel's copy says so.
 // Reading the share as a per-roll figure instead makes total premium scale with
 // roll count, which lets a short-tenor leg silently dominate the basket.
 //
