@@ -2957,7 +2957,8 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       read them. If the cached resolve (45 s TTL) expires in between and the
       re-resolve finds a partition ingested since, the result cites a
       partition it did not read. Callers: `compute_put_backtest` (the
-      asset's own ids), `portfolio.py`, `ranking.py` and `walk_forward.py`.
+      asset's own ids), `ranking.py` and `walk_forward.py` (`portfolio.py`
+      moved onto `load_asof_prices_cited`'s ids in ADR 0037 batch 6.6).
       The run log does the same: `_log_run` in `api/putlab_routes.py`
       re-resolves `ohlcv_snapshot` and `price_prehistory_snapshot` for the
       line, for every run it logs, rather than taking them from the result.
@@ -2975,9 +2976,13 @@ was re-checked on main on 2026-11-02 and still holds. None is a bug today.
       `ranking.py`; have `_log_run` log the ids the result carries; give
       `_panel_spot` one resolution for the id and the scan. The race test
       pattern is in `tests/test_research_backtest_benchmark.py`.
-- [ ] **`portfolio` is the last batch 6 route whose ids are second lookups
-      (2026-12-17, ADR 0037 batch 6.5 review; predates it).** The route is
-      one `run_portfolio` call, but every id it cites is resolved again
+- [x] **`portfolio` is the last batch 6 route whose ids are second lookups
+      (2026-12-17, ADR 0037 batch 6.5 review; predates it).** **Done
+      2026-12-18 (batch 6.6):** `portfolio.compute_portfolio`'s
+      `PortfolioRun` carries the ids its reads returned and the route's log
+      fields (`tests/test_research_backtest_portfolio_reads.py`); the panel's
+      and Tiingo's own id-versus-read gaps are the two items above.
+      Original note: the route is one `run_portfolio` call, but every id it cites is resolved again
       after the reads: the route's log looks `dividend_snapshot` up with
       `dividends.dividend_snapshot_id`; `run_portfolio` cites the VIX by
       `bronze_snapshot_id` after `compute_regime_timeline` read it, each
