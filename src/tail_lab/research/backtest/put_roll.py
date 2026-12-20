@@ -123,7 +123,7 @@ class PricingBasis:
     ``pricer`` (see the module docstring's "Market-priced rolls" paragraph).
     This replaces the old ``pricer: OptionPricer | None`` parameter
     one-for-one so ``run_put_roll``'s keyword-only argument count does not
-    grow past the ``max-args = 13`` ratchet in ``pyproject.toml``.
+    grow past the ``max-args`` ratchet in ``pyproject.toml``.
 
     ``dividends`` is the underlying's point-in-time dividend yield
     (``research/dividends.py``). ``None`` prices at ``q = 0`` labelled
@@ -813,7 +813,6 @@ def run_put_roll(
     rule: StrikeRule,
     tenor_weeks: float,
     lookback_years: float,
-    rate: float = DEFAULT_RATE,
     basis: PricingBasis | None = None,
     commission_per_contract: float = COMMISSION_PER_CONTRACT,
     spread_scale: float = 1.0,
@@ -916,7 +915,7 @@ def run_put_roll(
             tenor_days=tenor_days,
             terms=RollTerms(
                 basis=basis,
-                rate=rate,
+                rate=DEFAULT_RATE,
                 notional=notional,
                 rule=rule,
                 tenor_weeks=tenor_weeks,
@@ -950,7 +949,7 @@ def run_put_roll(
             realized_vol=realized_vol,
             dates=dates,
             pricer=pricer,
-            rate=rate,
+            rate=DEFAULT_RATE,
             notional=notional,
             first_traded_idx=acc.first_traded_idx,
             last_expiry_idx=acc.last_expiry_idx,
@@ -973,7 +972,7 @@ def run_put_roll(
     traded_years = (traded_end - traded_start).days / 365.25
     rolls_per_year = len(cycles) / traded_years if traded_years > 0 else 0.0
     sharpe = annualized_sharpe(
-        [c.net / notional for c in cycles], rolls_per_year=rolls_per_year, rate=rate
+        [c.net / notional for c in cycles], rolls_per_year=rolls_per_year, rate=DEFAULT_RATE
     )
     annualized_so_far = annualized_so_far_curve(
         [(c.expiry_date, c.net) for c in cycles],
@@ -1017,7 +1016,7 @@ def run_put_roll(
         beyond_model_depth_share=_beyond_model_depth_share(cycles),
         tenor_weeks=tenor_weeks,
         lookback_years=lookback_years,
-        rate=rate,
+        rate=DEFAULT_RATE,
         n_cycles=len(cycles),
         total_premium=total_premium,
         total_payoff=acc.total_payoff,
@@ -1348,7 +1347,6 @@ def compute_put_backtest(
     rule: StrikeRule,
     tenor_weeks: float,
     lookback_years: float,
-    rate: float = DEFAULT_RATE,
     basis: PricingBasis | None = None,
     commission_per_contract: float = COMMISSION_PER_CONTRACT,
     spread_scale: float = 1.0,
@@ -1386,7 +1384,6 @@ def compute_put_backtest(
         rule=rule,
         tenor_weeks=tenor_weeks,
         lookback_years=lookback_years,
-        rate=rate,
         basis=basis,
         commission_per_contract=commission_per_contract,
         spread_scale=spread_scale,
