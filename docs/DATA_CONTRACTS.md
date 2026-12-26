@@ -696,7 +696,15 @@ community-maintained): a single raw CSV over HTTPS,
 `raw.githubusercontent.com/fja05680/sp500/master/S%26P%20500%20Historical%20Components.csv`.
 Refetched in full on every pull (like dataset #7's adapter), so a partial or
 failed fetch can never truncate a good partition. Live-verified 2026-08-29:
-2,718 observation dates, 1996-01-02 to 2026-06-30.
+2,718 observation dates, 1996-01-02 to 2026-06-30, from a file upstream has
+since removed.
+
+**The source changed on 2026-12-26, and so did its symbols.** The replacement
+file has one row per membership change (765 rows, 1996-01-02 to 2026-12-21 when
+switched) and names a company by its ticker **at the time** (`ABK`, `COH`),
+where the old one often used a later ticker (`ABKFQ`). Partitions written
+before the switch keep the old convention, so do not join or union tickers
+across it. No reader exists yet. The test fixture is still in the old style.
 
 **Schema — `Sp500ConstituentsRowSchema`:**
 
@@ -769,12 +777,9 @@ what is actually listed. A caller wanting deeper history (a full
 
 **Expiry computation.** A VX contract settles the Wednesday 30 calendar days
 before the third Friday of the *following* calendar month
-(`compute_vx_expiry`), verified against four real contracts spanning
-2013-2026. **No holiday adjustment**: Cboe moves the real settlement date to
-the preceding business day when that Wednesday is a market holiday, and this
-adapter does not. The failure mode is loud, not silent — a wrong guess 404s
-against the one-file-per-exact-date URL rather than fetching a different
-contract's data.
+(`compute_vx_expiry`). When that Friday or that Wednesday is a holiday (Good
+Friday or Juneteenth) the contract expires one day earlier. Every monthly
+contract from 2013 to 2026 resolved on 2026-12-26.
 
 **Schema — `VxFuturesRow`:**
 
