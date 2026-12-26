@@ -49,17 +49,20 @@ concurrency:
 
 jobs:
   snapshot:
-    runs-on: ubuntu-latest
+    # Pinned, and on the SYSTEM Python: api.nasdaq.com never answers the one
+    # actions/setup-python installs. Measured 2026-12-26 on four runners each:
+    # setup-python timed out with every User-Agent; /usr/bin/python3 on 24.04
+    # (3.12) answered, and fetched all 38 Cboe chains (docs/adr/0039).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
       # Runtime deps only — this job runs the adapter, it does not lint it.
       - name: Install tail_lab
-        run: pip install -e .
+        run: |
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/pip" install -e .
 
       - name: Sweep the chains and hand them to the app
         env:

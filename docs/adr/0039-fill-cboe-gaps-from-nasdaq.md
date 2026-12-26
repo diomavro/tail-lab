@@ -30,8 +30,15 @@ fetches each from Nasdaq and posts it to the app.
   live quotes are never filed under a finished session.
 - **The step fails while any missing name is uncollected**, so a gap is red.
 
+The snapshot job runs on `ubuntu-24.04`'s system Python (3.12), not
+`actions/setup-python`: Nasdaq never answered the latter, on four runners,
+with either User-Agent. That also restores the sweep's frozen-feed witness,
+which reads Nasdaq.
+
 ## Consequences
 
+- The runner image now decides the interpreter's patch version. A new image or
+  a change at Nasdaq can block it again; the gap-fill step then goes red.
 - Nothing reads these datasets yet. A reader must treat them as a second
   source and say which one it used.
 - Nasdaq may change or block its API at any time; the step then goes red
