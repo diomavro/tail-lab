@@ -201,6 +201,7 @@ src/tail_lab/
     ├── ingest_routes.py        # Write/admin routes: not surfaces, so they
     ├── feedback_routes.py      # stay flat. deribit_routes.py must keep its
     ├── deribit_routes.py       # module name (docs/adr/0032's no-reader rule).
+    ├── option_chain_nasdaq_routes.py  # Nasdaq gap fill of the chain (adr/0039)
     └── routers/                # (ADR 0037) One APIRouter per surface, named
         ├── screen.py           # from docs/adr/0021's closed list:
         ├── bake_off.py         # screen, bake_off, tape, regime, surface,
