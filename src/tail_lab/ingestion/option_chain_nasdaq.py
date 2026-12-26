@@ -23,8 +23,9 @@ NASDAQ_CHAIN_URL = "https://api.nasdaq.com/api/quote/{symbol}/option-chain"
 _ASSET_CLASSES = ("stocks", "etf")
 
 _LAST_TRADE = re.compile(r"\$([\d,.]+) \(AS OF ([A-Z]{3} \d{1,2}, \d{4})\)")
-#: The OSI tail of a row's drill-down link: ``xbi---261231c00085000``.
-_CONTRACT = re.compile(r"(\d{6})[cp](\d{8})$")
+#: The contract id ending a row's drill-down link: ``xbi---261231c00085000``,
+#: the root padded to six with dashes.
+_CONTRACT = re.compile(r"/([a-z0-9]+)-*(\d{6})[cp](\d{8})$")
 
 
 def _get(symbol: str, asset_class: str, timeout: float) -> object:
@@ -84,22 +85,27 @@ def parse_nasdaq_chain(
     spot = float(stamp.group(1).replace(",", ""))
     session = dt.datetime.strptime(stamp.group(2).title(), "%b %d, %Y").date()
     table = json_object(data.get("table"), "Nasdaq chain 'table'")
+    listed = json_list(table.get("rows"), "Nasdaq chain 'rows'")
+    total = data.get("totalRecord")
+    if not isinstance(total, int) or len(listed) < total:
+        raise ValueError(f"truncated chain for {symbol!r}: {len(listed)} of {total!r} rows")
     rows: list[dict[str, object]] = []
-    for item in json_list(table.get("rows"), "Nasdaq chain 'rows'"):
+    for item in listed:
         row = json_object(item, "Nasdaq chain row")
         if row.get("strike") is None:
             continue  # the header row that names the expiry group
         contract = _CONTRACT.search(str(row.get("drillDownURL")))
         if contract is None:
             raise ValueError(f"no contract id in {row.get('drillDownURL')!r}")
-        expiration = dt.datetime.strptime(contract.group(1), "%y%m%d").date()
+        expiration = dt.datetime.strptime(contract.group(2), "%y%m%d").date()
         for side, right in (("c", "C"), ("p", "P")):
             rows.append(
                 {
                     "underlying": symbol.upper(),
+                    "root": contract.group(1).upper(),
                     "quote_date": session.isoformat(),
                     "expiration": expiration.isoformat(),
-                    "strike": int(contract.group(2)) / 1000,
+                    "strike": int(contract.group(3)) / 1000,
                     "right": right,
                     "bid": _number(row.get(f"{side}_Bid")),
                     "ask": _number(row.get(f"{side}_Ask")),

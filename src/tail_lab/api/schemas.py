@@ -195,6 +195,7 @@ class NasdaqChainRow(BaseModel):
     ``contracts/option_chain_nasdaq.NasdaqChainSchema`` (``docs/adr/0039``)."""
 
     underlying: str
+    root: str
     quote_date: dt.date
     expiration: dt.date
     strike: float
@@ -209,6 +210,13 @@ class NasdaqChainRow(BaseModel):
 
 class NasdaqChainRequest(BaseModel):
     rows: list[NasdaqChainRow] = Field(min_length=1, max_length=50_000)
+
+
+class NasdaqChainHeld(BaseModel):
+    """Symbols whose Nasdaq capture for ``session`` is already in bronze."""
+
+    session: dt.date
+    symbols: tuple[str, ...]
 
 
 class NasdaqChainResponse(BaseModel):

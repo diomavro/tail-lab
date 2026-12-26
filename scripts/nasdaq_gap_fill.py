@@ -25,7 +25,12 @@ def _missing(base: str) -> tuple[str, list[str]]:
     response.raise_for_status()
     status = response.json()
     names = set(status["missing_symbols"]) | set(status["calls"]["missing_symbols"])
-    return str(status["last_quote_date"]), sorted(names)
+    session = str(status["last_quote_date"])
+    held = requests.get(f"{base}/api/ingest/option-chain-nasdaq/held/{session}", timeout=300)
+    held.raise_for_status()
+    # A name already captured is not refetched: after the next open Nasdaq has
+    # moved on, and the run would go red over data that is safe.
+    return session, sorted(names - set(held.json()["symbols"]))
 
 
 def _fill(base: str, token: str, symbol: str, session: str) -> str:
@@ -63,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         except (requests.RequestException, ValueError, KeyError) as exc:
             print(f"::error::{symbol}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             failed.append(symbol)
-    print(f"{session}: {len(names) - len(failed)}/{len(names)} missing names filled")
+    print(f"{session}: {len(names) - len(failed)}/{len(names)} uncollected names filled")
     return 1 if failed else 0
 
 

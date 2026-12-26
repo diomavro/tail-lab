@@ -16,9 +16,19 @@ from fastapi import APIRouter, HTTPException
 
 from tail_lab.api.auth import RequireToken
 from tail_lab.api.deps import LakeStoreDep, NowDep
-from tail_lab.api.schemas import NasdaqChainRequest, NasdaqChainResponse
+from tail_lab.api.schemas import (
+    NasdaqChainHeld,
+    NasdaqChainRequest,
+    NasdaqChainResponse,
+)
 from tail_lab.contracts.option_chain import DATASET, DEFAULT_SNAPSHOT_SYMBOLS
-from tail_lab.contracts.option_chain_nasdaq import MIN_ROWS, dataset_id, validate_and_quarantine
+from tail_lab.contracts.option_chain_nasdaq import (
+    MAX_QUARANTINE_SHARE,
+    MIN_QUOTED_SHARE,
+    MIN_ROWS,
+    dataset_id,
+    validate_and_quarantine,
+)
 from tail_lab.lake.store import LakeStore
 from tail_lab.observability import log_event
 
@@ -36,9 +46,8 @@ _EARLIEST_US_OPEN = dt.time(13, 30, tzinfo=dt.UTC)
 
 def _reopens(session: dt.date) -> dt.datetime:
     """The first moment after ``session`` that US quotes can be live again:
-    the next weekday's open. Holidays are not known here, so before one this
-    refuses a capture that would have been fine; the evening and 05:00 runs
-    are both well inside the window."""
+    the next weekday's open. Holidays are not known here, so before one a
+    name not captured by then is refused although the market is still shut."""
     day = session + dt.timedelta(days=1)
     while day.weekday() >= 5:
         day += dt.timedelta(days=1)
@@ -52,6 +61,22 @@ def _latest_cboe_session(store: LakeStore, today: dt.date) -> dt.date:
         raise HTTPException(status_code=409, detail="no Cboe session to fill") from exc
     latest: dt.date = frame["quote_date"].max().date()
     return latest
+
+
+@router.get("/api/ingest/option-chain-nasdaq/held/{session}")
+def nasdaq_chain_held(session: dt.date, store: LakeStoreDep) -> NasdaqChainHeld:
+    """Which names need no fetch for ``session``. Public, like the chain's own
+    freshness status."""
+    return NasdaqChainHeld(
+        session=session,
+        symbols=tuple(
+            sorted(
+                s.upper()
+                for s in DEFAULT_SNAPSHOT_SYMBOLS
+                if store.bronze_partition_exists(dataset_id(s), session)
+            )
+        ),
+    )
 
 
 @router.post("/api/ingest/option-chain-nasdaq/{symbol}", dependencies=[RequireToken])
@@ -84,15 +109,25 @@ def ingest_nasdaq_chain(
                 status_code=409, detail=f"the market may have reopened since {session}"
             )
         valid, quarantined = validate_and_quarantine(frame)
-        if len(valid) < MIN_ROWS:
+        quoted = valid[["bid", "ask"]].notna().any(axis=1).sum()
+        if (
+            len(valid) < MIN_ROWS
+            or len(quarantined) > MAX_QUARANTINE_SHARE * len(frame)
+            or quoted < MIN_QUOTED_SHARE * len(valid)
+        ):
             raise HTTPException(
                 status_code=422,
-                detail=f"only {len(valid)} valid rows ({len(quarantined)} quarantined)",
+                detail=(
+                    f"broken chain: {len(valid)} valid rows, {quoted} with a quote, "
+                    f"{len(quarantined)} quarantined"
+                ),
             )
         committed = not store.bronze_partition_exists(dataset, session)
-        path = store.write_bronze(dataset, session, valid)
+        # Quarantine FIRST: if a write fails, the bronze partition is still
+        # absent and the retry writes both. The other order loses the bad rows.
         if committed and not quarantined.empty:
             store.write_bronze(f"{dataset}__quarantine", session, quarantined)
+        path = store.write_bronze(dataset, session, valid)
     response = NasdaqChainResponse(
         dataset=dataset,
         quote_date=session,

@@ -3,9 +3,12 @@ script. Every route test overrides the store with a tmp one."""
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import importlib.util
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
 
@@ -27,7 +30,7 @@ EVENING = dt.datetime(2026, 12, 24, 21, 30, tzinfo=dt.UTC)
 TOKEN = "gap-token"
 
 
-def _data(strikes: int = 30, *, as_of: str = "DEC 24, 2026") -> dict[str, object]:
+def _data(strikes: int = 150, *, as_of: str = "DEC 24, 2026") -> dict[str, object]:
     rows: list[dict[str, object]] = [{"expirygroup": "January 15, 2027", "strike": None}]
     for i in range(strikes):
         strike = 1000 + i
@@ -47,7 +50,11 @@ def _data(strikes: int = 30, *, as_of: str = "DEC 24, 2026") -> dict[str, object
                 "p_Openinterest": "--",
             }
         )
-    return {"lastTrade": f"LAST TRADE: $1,234.50 (AS OF {as_of})", "table": {"rows": rows}}
+    return {
+        "totalRecord": len(rows),
+        "lastTrade": f"LAST TRADE: $1,234.50 (AS OF {as_of})",
+        "table": {"rows": rows},
+    }
 
 
 def test_parser_reads_both_sides_and_keeps_absences_null() -> None:
@@ -56,6 +63,7 @@ def test_parser_reads_both_sides_and_keeps_absences_null() -> None:
     call, put = rows
     assert call == {
         "underlying": "ANET",
+        "root": "ANET",
         "quote_date": "2026-12-24",
         "expiration": "2027-01-15",
         "strike": 1000.0,
@@ -76,6 +84,7 @@ def test_parser_reads_both_sides_and_keeps_absences_null() -> None:
         {"lastTrade": "LAST TRADE: N/A", "table": {"rows": []}},
         {
             "lastTrade": "LAST TRADE: $1.00 (AS OF DEC 24, 2026)",
+            "totalRecord": 1,
             "table": {"rows": [{"strike": "1.00", "drillDownURL": None}]},
         },
     ],
@@ -156,7 +165,7 @@ def gap(tmp_path: Path) -> Iterator[Gap]:
     app.dependency_overrides.clear()
 
 
-def _rows(strikes: int = 30, **kw: str) -> list[dict[str, object]]:
+def _rows(strikes: int = 150, **kw: str) -> list[dict[str, object]]:
     return adapter.parse_nasdaq_chain(_data(strikes, **kw), "anet")[1]
 
 
@@ -164,9 +173,9 @@ def test_route_commits_once_per_symbol(gap: Gap) -> None:
     first = gap.post(_rows())
     assert first.status_code == 200, first.text
     assert first.json()["committed"] is True
-    assert gap.post(_rows(40)).json()["committed"] is False
+    assert gap.post(_rows(160)).json()["committed"] is False
     stored = gap.store.read_bronze_as_of(dataset_id("anet"), SESSION)
-    assert len(stored) == 60
+    assert len(stored) == 300
 
 
 def test_route_keeps_bad_rows_in_quarantine(gap: Gap) -> None:
@@ -183,6 +192,10 @@ def test_route_keeps_bad_rows_in_quarantine(gap: Gap) -> None:
         (_rows(as_of="DEC 23, 2026"), "anet", 409),
         (_rows(), "vrt", 422),
         (_rows(MIN_ROWS // 2 - 1), "anet", 422),
+        ([*_rows(), {**_rows(1)[0], "quote_date": "2026-12-23", "strike": 1.0}], "anet", 409),
+        ([*_rows(), {**_rows(1)[0], "underlying": "VRT", "strike": 1.0}], "anet", 422),
+        ([{**r, "bid": None, "ask": None} for r in _rows()], "anet", 422),
+        ([*_rows(), *_rows(3)], "anet", 422),
     ],
 )
 def test_route_refuses_and_writes_nothing(
@@ -239,7 +252,7 @@ def test_script_is_red_unless_every_missing_name_lands(
 ) -> None:
     script = _script()
     posted: list[str] = []
-    state = {
+    state: dict[str, object] = {
         "last_quote_date": "2026-12-24",
         "missing_symbols": ["ANET"],
         "calls": {"missing_symbols": ["ANET", "VRT"]},
@@ -249,7 +262,10 @@ def test_script_is_red_unless_every_missing_name_lands(
         posted.append(url)
         return _Response({"committed": True, "rows": 60, "quarantined": 0}, status)
 
-    monkeypatch.setattr(script.requests, "get", lambda *_a, **_k: _Response(state))
+    def fake_get(url: str, **_k: object) -> _Response:
+        return _Response({"symbols": []} if "/held/" in url else state)
+
+    monkeypatch.setattr(script.requests, "get", fake_get)
     monkeypatch.setattr(script.requests, "post", fake_post)
     monkeypatch.setattr(script, "fetch_nasdaq_chain", lambda _s: _data(as_of=as_of))
     monkeypatch.setattr(script.time, "sleep", lambda _s: None)
@@ -258,3 +274,97 @@ def test_script_is_red_unless_every_missing_name_lands(
     assert posted == (
         [] if stale else [f"http://app/api/ingest/option-chain-nasdaq/{s}" for s in ("anet", "vrt")]
     )
+
+
+def test_parser_refuses_a_truncated_chain() -> None:
+    data = _data(3)
+    data["totalRecord"] = 30_000
+    with pytest.raises(ValueError, match="truncated"):
+        adapter.parse_nasdaq_chain(data, "anet")
+
+
+def test_adjusted_contracts_stay_apart() -> None:
+    rows = _rows()
+    adjusted = [{**r, "root": "ANET1"} for r in rows[:2]]
+    valid, bad = validate_and_quarantine(_frame([*rows, *adjusted]))
+    assert (len(valid), len(bad)) == (len(rows) + 2, 0)
+
+
+@pytest.mark.parametrize(("column", "value"), [("ask", -1.0), ("spot", 0.0), ("bid", float("inf"))])
+def test_contract_rejects_impossible_numbers(column: str, value: float) -> None:
+    frame = _frame(_rows(3))
+    frame.loc[0, column] = value
+    assert len(validate_and_quarantine(frame)[1]) == 1
+
+
+def test_a_column_fault_trusts_nothing() -> None:
+    frame = _frame(_rows(3)).drop(columns="spot")
+    valid, bad = validate_and_quarantine(frame)
+    assert (len(valid), len(bad)) == (0, len(frame))
+
+
+@pytest.mark.parametrize(("failing", "kept"), [("__quarantine", 1), ("nasdaq_anet", 1)])
+def test_a_failed_write_loses_nothing_on_retry(
+    gap: Gap, monkeypatch: pytest.MonkeyPatch, failing: str, kept: int
+) -> None:
+    rows = _rows()
+    rows[0]["bid"] = -1.0
+    real = gap.store.write_bronze
+
+    def flaky(dataset: str, day: dt.date, df: pd.DataFrame) -> str:
+        if dataset.endswith(failing):
+            raise OSError("lake down")
+        return real(dataset, day, df)
+
+    monkeypatch.setattr(gap.store, "write_bronze", flaky)
+    with pytest.raises(OSError, match="lake down"):
+        gap.post(rows)
+    monkeypatch.setattr(gap.store, "write_bronze", real)
+    assert gap.post(rows).json()["committed"] is True
+    assert len(gap.store.read_bronze_as_of(f"{dataset_id('anet')}__quarantine", SESSION)) == kept
+
+
+def test_concurrent_retries_write_one_partition(gap: Gap, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = gap.store.bronze_partition_exists
+    both_inside = threading.Barrier(2)
+
+    def slow(dataset: str, day: dt.date) -> bool:
+        found = real(dataset, day)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_inside.wait(timeout=1.0)
+        return found
+
+    monkeypatch.setattr(gap.store, "bronze_partition_exists", slow)
+    with ThreadPoolExecutor(2) as pool:
+        replies = list(pool.map(lambda _: gap.post(_rows()).json()["committed"], range(2)))
+    assert sorted(replies) == [False, True]
+
+
+def test_weekend_is_skipped_when_finding_the_reopen(gap: Gap) -> None:
+    friday = dt.date(2026, 12, 18)
+    gap.store.write_bronze(DATASET, friday, pd.DataFrame({"quote_date": [pd.Timestamp(friday)]}))
+    gap.now = dt.datetime(2026, 12, 21, 5, 0, tzinfo=dt.UTC)  # Monday, pre-open
+    gap.store.read_bronze_as_of = lambda _d, _a: pd.DataFrame(  # type: ignore[method-assign]
+        {"quote_date": [pd.Timestamp(friday)]}
+    )
+    assert gap.post(_rows(as_of="DEC 18, 2026")).status_code == 200
+
+
+def test_a_held_name_is_not_refetched(gap: Gap, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A holiday or late run must stay green over names already captured."""
+    assert gap.post(_rows()).status_code == 200
+    held = gap.client.get(f"/api/ingest/option-chain-nasdaq/held/{SESSION}").json()
+    assert held["symbols"] == ["ANET"]
+    script = _script()
+    state = {
+        "last_quote_date": "2026-12-24",
+        "missing_symbols": ["ANET"],
+        "calls": {"missing_symbols": ["ANET"]},
+    }
+
+    def fake_get(url: str, **_k: object) -> _Response:
+        return _Response(held if "/held/" in url else state)
+
+    monkeypatch.setattr(script.requests, "get", fake_get)
+    monkeypatch.setattr(script, "fetch_nasdaq_chain", lambda _s: pytest.fail("refetched"))
+    assert script.main(["--base", "http://app", "--token", TOKEN]) == 0

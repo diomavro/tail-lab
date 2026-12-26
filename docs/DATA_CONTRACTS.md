@@ -1385,9 +1385,12 @@ lines is unmeasured.
 - **Written when:** Cboe's sweep lacks the symbol for the newest session
   (`docs/adr/0039`). Bronze, immutable, partitioned by session date; bad rows
   go to `<dataset>__quarantine`.
-- **Columns:** `underlying`, `quote_date`, `expiration`, `strike`, `right`
+- **Columns:** `underlying`, `root` (an adjusted contract differs only here), `quote_date`, `expiration`, `strike`, `right`
   (`C`/`P`), `bid`, `ask`, `last`, `volume`, `open_interest`, `spot`. A null
-  is Nasdaq's `--`, never zero. All listed strikes and expiries are kept.
+  is Nasdaq's `--`, never zero. All listed strikes and expiries are kept; `spot` is the
+  price on Nasdaq's last-trade line at capture time.
+- **Refused whole** if truncated against `totalRecord`, under 200 valid rows,
+  over 1% quarantined, or under 25% with a bid or ask.
 - **Not** interchangeable with the Cboe datasets: no `iv`, `delta` or `theo`.
 - **Point-in-time:** a row dated D was captured before the next weekday's US
   open. No reader exists yet.
