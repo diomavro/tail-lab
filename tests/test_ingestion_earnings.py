@@ -4,6 +4,7 @@ import datetime as dt
 from typing import Any
 
 import pandas as pd
+import pytest
 
 from tail_lab.ingestion.earnings import (
     parse_earnings_calendar_json,
@@ -95,3 +96,30 @@ def test_validate_and_quarantine_splits_rows_missing_a_symbol() -> None:
     assert valid["symbol"].iloc[0] == "AAPL"
     assert len(quarantined) == 1
     assert quarantined["event_id"].iloc[0] == "earnings_unparsed_2026-09-08_0"
+
+
+def test_nasdaq_request_sends_the_user_agent_nasdaq_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nasdaq never answers the browser-like and bot User-Agents these
+    adapters might otherwise send (``sources.NASDAQ_HEADERS``); the request
+    just times out. Pin the literal string, so a "nicer" one fails here."""
+    from tail_lab.ingestion import earnings as earnings_module
+    from tail_lab.ingestion.earnings import fetch_earnings_calendar_raw
+
+    seen: list[object] = []
+
+    class _Ok:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> object:
+            return {}
+
+    def fake_get(_url: str, **kwargs: object) -> _Ok:
+        seen.append(kwargs.get("headers"))
+        return _Ok()
+
+    monkeypatch.setattr(earnings_module.requests, "get", fake_get)
+    fetch_earnings_calendar_raw(dt.date(2026, 1, 5))
+    assert seen == [{"User-Agent": "Mozilla/5.0", "Accept": "application/json"}]

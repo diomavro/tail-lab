@@ -3,8 +3,8 @@
 
 Source: Nasdaq's public (unofficial) calendar endpoint,
 ``https://api.nasdaq.com/api/calendar/earnings?date=YYYY-MM-DD`` -- free,
-keyless, one JSON page per calendar date (browser ``User-Agent`` + JSON
-``Accept`` header required, same requirement as ``ingestion/ohlcv.py``'s
+keyless, one JSON page per calendar date (the exact ``sources.NASDAQ_HEADERS``,
+same as ``ingestion/ohlcv.py``'s
 Nasdaq source). Verified live back to 2010 and for upcoming dates
 (`docs/DATA_SOURCING.md` "Free win #2"), but this adapter deliberately
 ingests only a forward-looking window each run -- see below.
@@ -64,6 +64,7 @@ from tail_lab.contracts.event_calendar import (
     empty_event_frame,
     validate_and_quarantine,
 )
+from tail_lab.ingestion.sources import NASDAQ_HEADERS
 
 __all__ = [
     "DATASET",
@@ -81,7 +82,6 @@ _LOGGER = logging.getLogger(__name__)
 EARNINGS_CALENDAR_URL = "https://api.nasdaq.com/api/calendar/earnings"
 QUARANTINE_DATASET = f"{DATASET}__quarantine"
 SOURCE_ID = "nasdaq_earnings"
-_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36"
 
 #: How many calendar days forward (from ``ingest_date``, inclusive) each run
 #: sweeps -- long enough to span one earnings season, short enough that a
@@ -101,7 +101,7 @@ def fetch_earnings_calendar_raw(event_date: dt.date, *, timeout: float = 15.0) -
     resp = requests.get(
         EARNINGS_CALENDAR_URL,
         params={"date": event_date.isoformat()},
-        headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
+        headers=NASDAQ_HEADERS,
         timeout=timeout,
     )
     resp.raise_for_status()

@@ -737,3 +737,27 @@ def test_a_junk_nasdaq_payload_falls_through_to_yahoo(tmp_path: Path) -> None:
 def test_a_junk_yahoo_ohlcv_payload_is_a_named_failure(junk: object) -> None:
     with pytest.raises(ValueError):
         parse_yahoo_chart_ohlcv("SPY", junk)
+
+
+def test_nasdaq_request_sends_the_user_agent_nasdaq_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nasdaq never answers the browser-like and bot User-Agents these
+    adapters might otherwise send (``sources.NASDAQ_HEADERS``); the request
+    just times out. Pin the literal string, so a "nicer" one fails here."""
+    seen: list[object] = []
+
+    class _Ok:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> object:
+            return {}
+
+    def fake_get(_url: str, **kwargs: object) -> _Ok:
+        seen.append(kwargs.get("headers"))
+        return _Ok()
+
+    monkeypatch.setattr(ohlcv_module.requests, "get", fake_get)
+    ohlcv_module._get_nasdaq_json("spy", {}, 1.0)
+    assert seen == [{"User-Agent": "Mozilla/5.0", "Accept": "application/json"}]

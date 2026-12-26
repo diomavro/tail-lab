@@ -32,7 +32,7 @@ computed from.
 `ingestion/ohlcv.py` resolves through `ingestion/sources.py`:
 
 1. **Nasdaq** (`api.nasdaq.com/api/quote/{SYM}/historical`) — primary.
-   Keyless (browser UA + JSON Accept header required).
+   Keyless (send exactly `sources.NASDAQ_HEADERS`).
 2. **Yahoo chart JSON** (`query1.finance.yahoo.com/v8/finance/chart/<SYM>`)
    — fallback. Was primary until 2026-08-21; now returns HTTP 429 to
    residential *and* datacenter clients, which is what motivated the chain.
@@ -309,8 +309,8 @@ therefore counts a print only from the session after its `obs_date`
   dates — see the module docstring). BLS CPI is not yet built (blocked on an
   Akamai bot-block, `AGENT_TODO.md`).
 - *Scheduled — earnings*: Nasdaq's unofficial calendar endpoint
-  (`api.nasdaq.com/api/calendar/earnings?date=YYYY-MM-DD`, browser UA + JSON
-  Accept header, keyless). **Ships 2026-09-06** (`ingestion/earnings.py`; written since 2026-09-24
+  (`api.nasdaq.com/api/calendar/earnings?date=YYYY-MM-DD`, keyless, send exactly
+  `sources.NASDAQ_HEADERS`). **Ships 2026-09-06** (`ingestion/earnings.py`; written since 2026-09-24
   through `make ingest-event-calendar`) — one JSON page per calendar date, so this adapter
   sweeps a rolling 30-day-forward window per run rather than the source's
   full 2010+ history (a deep backfill would be thousands of sequential

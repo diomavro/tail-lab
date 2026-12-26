@@ -1,8 +1,8 @@
 """Underlying OHLCV ingestion adapter — bronze layer (`docs/DATA_CONTRACTS.md` #1).
 
 **Primary source: Nasdaq** —
-``https://api.nasdaq.com/api/quote/{SYMBOL}/historical``. Keyless (a browser
-``User-Agent`` and a JSON ``Accept`` header are required), and the only
+``https://api.nasdaq.com/api/quote/{SYMBOL}/historical``. Keyless (the exact
+``sources.NASDAQ_HEADERS`` are required: other User-Agents time out), and the only
 free, working, broad-universe daily feed found in the 2026-08-21 audit
 (`docs/DATA_FINDINGS.md`).
 
@@ -72,7 +72,12 @@ from tail_lab.ingestion.json_payload import (
     to_int,
     utc_from_epoch,
 )
-from tail_lab.ingestion.sources import Source, first_available, retry_transient
+from tail_lab.ingestion.sources import (
+    NASDAQ_HEADERS,
+    Source,
+    first_available,
+    retry_transient,
+)
 from tail_lab.lake.store import LakeStore
 from tail_lab.observability import log_event
 
@@ -194,7 +199,7 @@ def _get_nasdaq_json(symbol: str, params: dict[str, str], timeout: float) -> obj
     resp = requests.get(
         NASDAQ_HISTORICAL_URL_TEMPLATE.format(symbol=symbol.upper()),
         params=params,
-        headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
+        headers=NASDAQ_HEADERS,
         timeout=timeout,
     )
     resp.raise_for_status()

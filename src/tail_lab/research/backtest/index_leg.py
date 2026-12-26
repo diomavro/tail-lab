@@ -441,7 +441,7 @@ def _conservative(
     rate = np.where(np.isnan(pit), latest_vintage_rates(rates, dates), pit) / 100.0
     known = np.flatnonzero(~np.isnan(rate))
     pit_known = np.flatnonzero(~np.isnan(pit))
-    pit_from = dates[pit_known[0]].date() if len(pit_known) else None
+    pit_from = dates[int(pit_known[0])].date() if len(pit_known) else None
     if len(known) == 0 or known[0] >= len(dates) - 1:
         return pd.Series(np.nan, index=dates), None, pit_from, _NO_BILLS
     j = int(known[0])
