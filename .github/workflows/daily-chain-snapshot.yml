@@ -51,7 +51,7 @@ jobs:
   snapshot:
     # Pinned, and on the SYSTEM Python: api.nasdaq.com never answers the one
     # actions/setup-python installs. Measured 2026-12-26 on four runners each:
-    # setup-python timed out with every User-Agent; /usr/bin/python3 on 24.04
+    # setup-python timed out with both User-Agents tried; /usr/bin/python3 on 24.04
     # (3.12) answered, and fetched all 38 Cboe chains (docs/adr/0039).
     runs-on: ubuntu-24.04
     steps:

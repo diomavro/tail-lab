@@ -38,7 +38,9 @@ which reads Nasdaq.
 ## Consequences
 
 - The runner image now decides the interpreter's patch version. A new image or
-  a change at Nasdaq can block it again; the gap-fill step then goes red.
+  a change at Nasdaq can block it again. The gap-fill step goes red only if
+  names are missing; otherwise the sweep just warns that its frozen-feed
+  witness is gone, and stays green.
 - Nothing reads these datasets yet. A reader must treat them as a second
   source and say which one it used.
 - Nasdaq may change or block its API at any time; the step then goes red
