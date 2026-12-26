@@ -45,6 +45,7 @@ from tail_lab.observability import log_event
 
 __all__ = [
     "CBOE_CDN_HEADERS",
+    "NASDAQ_HEADERS",
     "SOURCE_FAILURES",
     "AllSourcesFailed",
     "Source",
@@ -70,6 +71,14 @@ CBOE_CDN_HEADERS: dict[str, str] = {
     "User-Agent": "Mozilla/5.0 (tail-lab ingestion bot)",
     "Referer": "https://www.cboe.com/",
 }
+
+
+#: ``api.nasdaq.com`` never answers some User-Agents: the request just times
+#: out. Measured 2026-12-26, three rounds each: the Chrome/128 string the
+#: adapters used to send and "Mozilla/5.0 (tail-lab ingestion bot)" timed out
+#: every time; the bare token below answered in under 2 s every time. It names
+#: no client, so change it only after measuring again.
+NASDAQ_HEADERS: dict[str, str] = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 
 
 def find_header_line(raw: str, *, header_prefix: str = "DATE,") -> int:
