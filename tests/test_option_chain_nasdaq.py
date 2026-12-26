@@ -117,7 +117,10 @@ def test_fetch_falls_through_to_the_etf_class(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(adapter.requests, "get", fake_get)
     assert adapter.fetch_nasdaq_chain("xbi") == _data()
     assert [a for a, _ in asked] == ["stocks", "etf"]
-    assert asked[0][1] == {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    assert asked[0][1] == {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
+        "Accept": "application/json",
+    }
 
 
 def test_fetch_raises_when_neither_class_has_rows(monkeypatch: pytest.MonkeyPatch) -> None:
