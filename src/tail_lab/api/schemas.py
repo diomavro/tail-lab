@@ -190,6 +190,37 @@ class OptionChainSnapshotResponse(BaseModel):
     symbols_misrouted: tuple[str, ...] = ()
 
 
+class NasdaqChainRow(BaseModel):
+    """One Nasdaq quote in transit to bronze; mirrors
+    ``contracts/option_chain_nasdaq.NasdaqChainSchema`` (``docs/adr/0039``)."""
+
+    underlying: str
+    quote_date: dt.date
+    expiration: dt.date
+    strike: float
+    right: str
+    bid: float | None
+    ask: float | None
+    last: float | None
+    volume: float | None
+    open_interest: float | None
+    spot: float
+
+
+class NasdaqChainRequest(BaseModel):
+    rows: list[NasdaqChainRow] = Field(min_length=1, max_length=50_000)
+
+
+class NasdaqChainResponse(BaseModel):
+    dataset: str
+    quote_date: dt.date
+    rows: int
+    quarantined: int
+    #: False when this symbol's session was already captured.
+    committed: bool
+    bronze_path: str
+
+
 class OptionChainWingStatus(BaseModel):
     """Freshness of one wing of the forward collection. ``last_quote_date``
     is ``None`` only before that wing's very first sweep; after that,

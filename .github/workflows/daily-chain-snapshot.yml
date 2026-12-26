@@ -72,3 +72,13 @@ jobs:
             exit 1
           fi
           python scripts/chain_snapshot.py --post "$BASE" --token "$TOKEN"
+
+      # Names Cboe did not deliver for the session (docs/adr/0039). Red here
+      # means a name's chain is still missing: a real loss if the 05:00 run
+      # does not recover it before the US open.
+      - name: Fill the missing names from Nasdaq
+        if: ${{ !cancelled() }}
+        env:
+          TOKEN: ${{ secrets.TAIL_LAB_FEEDBACK_TOKEN }}
+          BASE: https://tail-lab.fly.dev
+        run: python scripts/nasdaq_gap_fill.py --base "$BASE" --token "$TOKEN"

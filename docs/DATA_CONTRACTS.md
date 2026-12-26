@@ -1377,3 +1377,17 @@ recover a row take everything after ` payload=` and strip the outer quotes;
 what is left is the JSON wire dict. The response then says
 `quarantine_written: false` and the script exits 1. How long Fly keeps those
 lines is unmeasured.
+
+## 17. `option_chain_nasdaq_<symbol>` — Nasdaq gap fill of the option chain
+
+- **Source:** `api.nasdaq.com/api/quote/{SYMBOL}/option-chain`, keyless and
+  unofficial; send exactly `sources.NASDAQ_HEADERS`.
+- **Written when:** Cboe's sweep lacks the symbol for the newest session
+  (`docs/adr/0039`). Bronze, immutable, partitioned by session date; bad rows
+  go to `<dataset>__quarantine`.
+- **Columns:** `underlying`, `quote_date`, `expiration`, `strike`, `right`
+  (`C`/`P`), `bid`, `ask`, `last`, `volume`, `open_interest`, `spot`. A null
+  is Nasdaq's `--`, never zero. All listed strikes and expiries are kept.
+- **Not** interchangeable with the Cboe datasets: no `iv`, `delta` or `theo`.
+- **Point-in-time:** a row dated D was captured before the next weekday's US
+  open. No reader exists yet.

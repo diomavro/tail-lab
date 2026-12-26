@@ -23,6 +23,7 @@ from tail_lab.api.deribit_routes import router as deribit_router
 from tail_lab.api.feedback_routes import router as feedback_router
 from tail_lab.api.ingest_routes import router as ingest_router
 from tail_lab.api.marks_routes import router as marks_router
+from tail_lab.api.option_chain_nasdaq_routes import router as nasdaq_chain_router
 from tail_lab.api.putlab_memory_routes import router as putlab_memory_router
 from tail_lab.api.putlab_routes import router as putlab_router
 from tail_lab.api.putlab_routes import warm_leaderboard_daily
@@ -119,6 +120,7 @@ app.include_router(ingest_router)
 app.include_router(marks_router)
 app.include_router(coverage_router)
 app.include_router(deribit_router)
+app.include_router(nasdaq_chain_router)
 app.include_router(vol_surface_router)
 
 
