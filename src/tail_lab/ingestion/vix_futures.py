@@ -28,16 +28,12 @@ anything trusts it. Building that path is a deliberate follow-up
 (`AGENT_TODO.md`), not an oversight -- silently gluing two differently-scaled
 sources into one dataset would be worse than shipping half of it honestly.
 
-**Expiry computation has no holiday adjustment.** A VX contract expires on
-the Wednesday 30 calendar days before the third Friday of the following
-calendar month (:func:`compute_vx_expiry`, verified against five real
-contracts spanning 2004-2026 during the same probe) -- except when that
-Wednesday is a market holiday, when Cboe moves it to the preceding business
-day. This adapter does not implement that adjustment. The failure mode is
-loud, not silent: a wrong guess 404s (a one-file-per-exact-date URL, so
-there is no way to land on a different contract's data by mistake), it does
-not corrupt or silently drop rows -- but it does mean the rare holiday-
-affected month needs an explicit override until this is fixed.
+**Holidays move the expiry a day earlier.** A VX contract expires on the
+Wednesday 30 calendar days before the third Friday of the following month.
+When that Friday or that Wednesday is an exchange holiday, it expires one day
+sooner (:func:`compute_vx_expiry`). Only Good Friday and Juneteenth can land
+there. Checked on 2026-12-26 against Cboe's files for 2019, 2022, 2024, 2025
+and 2026: the earlier date answers, the unadjusted one is a 403.
 
 Three functions, deliberately split so tests never touch the network:
 
@@ -107,15 +103,46 @@ MODERN_URL_START = dt.date(2013, 1, 16)
 _PRICE_SENTINEL = 0.0
 
 _OHLC_COLUMNS = ("open", "high", "low", "close")
+#: NYSE and Cboe first closed for Juneteenth in 2022.
+_FIRST_JUNETEENTH_YEAR = 2022
+
+
+def _easter(year: int) -> dt.date:
+    """Gregorian Easter Sunday (the Meeus/Jones/Butcher algorithm)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = divmod(b, 4)
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    el = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 19 * el) // 433
+    month = (h + el - 7 * m + 90) // 25
+    return dt.date(year, month, (h + el - 7 * m + 33 * month + 19) % 32)
+
+
+def _is_expiry_holiday(day: dt.date) -> bool:
+    """Good Friday or observed Juneteenth, the only exchange holidays that can
+    fall on a third Friday or on the Wednesday 30 days before one."""
+    if day == _easter(day.year) - dt.timedelta(days=2):
+        return True
+    if day.year < _FIRST_JUNETEENTH_YEAR:
+        return False
+    june19 = dt.date(day.year, 6, 19)
+    # A Saturday holiday is observed on Friday, a Sunday one on Monday.
+    shift = {5: -1, 6: 1}.get(june19.weekday(), 0)
+    return day == june19 + dt.timedelta(days=shift)
 
 
 def compute_vx_expiry(year: int, month: int) -> dt.date:
-    """The standard (non-holiday-adjusted) VX settlement date for the
-    ``year``/``month`` contract: the Wednesday 30 calendar days before the
-    third Friday of the following calendar month. See the module docstring
-    for the one case this does not handle."""
+    """The VX settlement date for the ``year``/``month`` contract: the
+    Wednesday 30 calendar days before the third Friday of the following
+    calendar month, or the day before when either of those is a holiday."""
     next_month, next_year = (1, year + 1) if month == 12 else (month + 1, year)
-    return third_friday(next_year, next_month) - dt.timedelta(days=30)
+    friday = third_friday(next_year, next_month)
+    wednesday = friday - dt.timedelta(days=30)
+    if _is_expiry_holiday(friday) or _is_expiry_holiday(wednesday):
+        return wednesday - dt.timedelta(days=1)
+    return wednesday
 
 
 def default_expiries(as_of: dt.date, *, n_months: int = 6) -> list[dt.date]:

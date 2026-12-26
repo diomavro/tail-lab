@@ -247,3 +247,21 @@ def test_ingest_logs_the_full_run_surface(tmp_path: Any, caplog: pytest.LogCaptu
     assert "farthest_expiry=2026-09-16" in line
     assert "valid_rows=1" in line
     assert "quarantined_rows=0" in line
+
+
+@pytest.mark.parametrize(
+    ("year", "month", "expected"),
+    [
+        (2019, 3, dt.date(2019, 3, 19)),  # April's third Friday is Good Friday
+        (2022, 3, dt.date(2022, 3, 15)),
+        (2024, 6, dt.date(2024, 6, 18)),  # the Wednesday is Juneteenth
+        (2025, 3, dt.date(2025, 3, 18)),
+        (2026, 5, dt.date(2026, 5, 19)),  # June's third Friday is Juneteenth
+        (2027, 5, dt.date(2027, 5, 18)),  # Juneteenth observed on Friday the 18th
+        (2021, 5, dt.date(2021, 5, 19)),  # before the exchanges closed for it
+    ],
+)
+def test_compute_vx_expiry_moves_a_day_earlier_for_holidays(
+    year: int, month: int, expected: dt.date
+) -> None:
+    assert compute_vx_expiry(year, month) == expected

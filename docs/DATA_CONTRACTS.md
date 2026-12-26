@@ -693,7 +693,7 @@ historical D.
 
 **Source (free, keyless).** `fja05680/sp500` on GitHub (MIT-licensed,
 community-maintained): a single raw CSV over HTTPS,
-`raw.githubusercontent.com/fja05680/sp500/master/S%26P%20500%20Historical%20Components%20%26%20Changes%20(Updated).csv`.
+`raw.githubusercontent.com/fja05680/sp500/master/S%26P%20500%20Historical%20Components.csv`.
 Refetched in full on every pull (like dataset #7's adapter), so a partial or
 failed fetch can never truncate a good partition. Live-verified 2026-08-29:
 2,718 observation dates, 1996-01-02 to 2026-06-30.
