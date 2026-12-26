@@ -26,11 +26,20 @@ def _missing(base: str) -> tuple[str, list[str]]:
     status = response.json()
     names = set(status["missing_symbols"]) | set(status["calls"]["missing_symbols"])
     session = str(status["last_quote_date"])
-    held = requests.get(f"{base}/api/ingest/option-chain-nasdaq/held/{session}", timeout=300)
-    held.raise_for_status()
-    # A name already captured is not refetched: after the next open Nasdaq has
-    # moved on, and the run would go red over data that is safe.
-    return session, sorted(names - set(held.json()["symbols"]))
+    return session, sorted(names - _held(base, session))
+
+
+def _held(base: str, session: str) -> set[str]:
+    """Names already captured: after the next open Nasdaq has moved on, and
+    refetching them would go red over data that is safe. Only a saving, since
+    the write is idempotent, so a failure here must not stop the fill."""
+    try:
+        held = requests.get(f"{base}/api/ingest/option-chain-nasdaq/held/{session}", timeout=300)
+        held.raise_for_status()
+        return set(held.json()["symbols"])
+    except (requests.RequestException, ValueError, KeyError) as exc:
+        print(f"::warning::held names unknown, fetching every missing one: {exc!r}")
+        return set()
 
 
 def _fill(base: str, token: str, symbol: str, session: str) -> str:

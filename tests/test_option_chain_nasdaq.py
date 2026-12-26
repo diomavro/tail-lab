@@ -15,6 +15,7 @@ from types import ModuleType
 import httpx
 import pandas as pd
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from tail_lab.api import deps
@@ -368,3 +369,28 @@ def test_a_held_name_is_not_refetched(gap: Gap, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(script.requests, "get", fake_get)
     monkeypatch.setattr(script, "fetch_nasdaq_chain", lambda _s: pytest.fail("refetched"))
     assert script.main(["--base", "http://app", "--token", TOKEN]) == 0
+
+
+def test_a_failed_held_call_does_not_stop_the_fill(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = _script()
+    state = {
+        "last_quote_date": "2026-12-24",
+        "missing_symbols": ["ANET"],
+        "calls": {"missing_symbols": []},
+    }
+    posted: list[str] = []
+
+    def fake_get(url: str, **_k: object) -> _Response:
+        if "/held/" in url:
+            raise requests.ConnectionError("down")
+        return _Response(state)
+
+    def fake_post(url: str, **_k: object) -> _Response:
+        posted.append(url)
+        return _Response({"committed": True, "rows": 300, "quarantined": 0})
+
+    monkeypatch.setattr(script.requests, "get", fake_get)
+    monkeypatch.setattr(script.requests, "post", fake_post)
+    monkeypatch.setattr(script, "fetch_nasdaq_chain", lambda _s: _data())
+    assert script.main(["--base", "http://app", "--token", TOKEN]) == 0
+    assert len(posted) == 1
