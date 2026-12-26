@@ -74,11 +74,15 @@ CBOE_CDN_HEADERS: dict[str, str] = {
 
 
 #: ``api.nasdaq.com`` never answers some User-Agents: the request just times
-#: out. Measured 2026-12-26, three rounds each: the Chrome/128 string the
-#: adapters used to send and "Mozilla/5.0 (tail-lab ingestion bot)" timed out
-#: every time; the bare token below answered in under 2 s every time. It names
-#: no client, so change it only after measuring again.
-NASDAQ_HEADERS: dict[str, str] = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+#: out, and which ones depends on where it is asked from. Measured 2026-12-26:
+#: the Chrome/128 string and the "tail-lab ingestion bot" string timed out from
+#: a laptop; bare "Mozilla/5.0" answered there but timed out from a GitHub
+#: runner; the string below answered from both, in under 2 s. Measure from
+#: both before changing it.
+NASDAQ_HEADERS: dict[str, str] = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
+    "Accept": "application/json",
+}
 
 
 def find_header_line(raw: str, *, header_prefix: str = "DATE,") -> int:

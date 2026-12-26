@@ -760,4 +760,4 @@ def test_nasdaq_request_sends_the_user_agent_nasdaq_answers(
 
     monkeypatch.setattr(ohlcv_module.requests, "get", fake_get)
     ohlcv_module._get_nasdaq_json("spy", {}, 1.0)
-    assert seen == [{"User-Agent": "Mozilla/5.0", "Accept": "application/json"}]
+    assert seen == [{"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)", "Accept": "application/json"}]

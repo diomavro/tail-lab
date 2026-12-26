@@ -122,4 +122,4 @@ def test_nasdaq_request_sends_the_user_agent_nasdaq_answers(
 
     monkeypatch.setattr(earnings_module.requests, "get", fake_get)
     fetch_earnings_calendar_raw(dt.date(2026, 1, 5))
-    assert seen == [{"User-Agent": "Mozilla/5.0", "Accept": "application/json"}]
+    assert seen == [{"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)", "Accept": "application/json"}]
