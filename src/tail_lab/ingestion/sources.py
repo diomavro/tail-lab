@@ -73,12 +73,13 @@ CBOE_CDN_HEADERS: dict[str, str] = {
 }
 
 
-#: ``api.nasdaq.com`` never answers some User-Agents: the request just times
-#: out, and which ones depends on where it is asked from. Measured 2026-12-26:
-#: the Chrome/128 string and the "tail-lab ingestion bot" string timed out from
-#: a laptop; bare "Mozilla/5.0" answered there but timed out from a GitHub
-#: runner; the string below answered from both, in under 2 s. Measure from
-#: both before changing it.
+#: ``api.nasdaq.com`` never answers some clients: the request just times out.
+#: It depends on the User-Agent AND on the Python build making the call.
+#: Measured 2026-12-26: the Chrome/128 and "tail-lab ingestion bot" strings
+#: timed out from a laptop. The string below answered there and from a GitHub
+#: runner's system Python, but not from the Python actions/setup-python
+#: installs, where nothing tried got through (docs/adr/0039). Measure on the
+#: machine that will run it before changing either.
 NASDAQ_HEADERS: dict[str, str] = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
     "Accept": "application/json",

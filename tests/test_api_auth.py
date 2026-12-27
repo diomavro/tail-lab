@@ -16,6 +16,7 @@ from tail_lab.api import (
     feedback_routes,
     ingest_routes,
     marks_routes,
+    option_chain_nasdaq_routes,
     putlab_memory_routes,
     putlab_routes,
     vol_surface_routes,
@@ -128,6 +129,7 @@ GATED = {
     ("POST", "/api/ingest/option-chain"),
     ("POST", "/api/ingest/option-chain-calls"),
     ("POST", "/api/ingest/deribit-options/{currency}"),
+    ("POST", "/api/ingest/option-chain-nasdaq/{symbol}"),
 }
 
 
@@ -149,6 +151,7 @@ ROUTE_MODULES = (
     feedback_routes,
     ingest_routes,
     marks_routes,
+    option_chain_nasdaq_routes,
     putlab_memory_routes,
     putlab_routes,
     vol_surface_routes,
