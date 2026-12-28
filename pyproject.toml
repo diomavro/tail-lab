@@ -104,7 +104,7 @@ ignore = [
 max-complexity = 8 # a 12-way tie, e.g. dividend_yield._on_session, hill.stable_k, contribution_plan.run_book_plan, ingest_routes.ingest_option_chain_snapshot
 
 [tool.ruff.lint.pylint]
-max-args = 13 # put_roll.run_put_roll — keyword-only, which is why it is survivable
+max-args = 12 # a tie: put_roll.run_put_roll (keyword-only) and put_roll._mark_open_leg
 max-positional-args = 8
 max-statements = 41 # tests/test_api_memo.test_a_failed_leader_hands_over_to_one_waiter_not_to_all
 
